@@ -1,0 +1,21 @@
+{
+  "name": "immo-finder",
+  "version": "0.1.0",
+  "description": "Assisted ImmoScout24 rental search for any city in Germany: guided setup, landlord message in English and German, multi-model triage, like/dislike review and user-confirmed applications.",
+  "keywords": [
+    "immoscout24",
+    "germany",
+    "rental",
+    "apartment",
+    "housing",
+    "berlin",
+    "hamburg",
+    "munich"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "angelgf22",
+    "url": "https://github.com/angelgf22"
+  },
+  "repository": "https://github.com/angelgf22/immo-finder-claude"
+}

@@ -1,0 +1,82 @@
+[
+  {
+    "_note": "Synthetic. A good match for profile.example.json.",
+    "kind": "expose", "id": "900000001", "url": "https://www.immobilienscout24.de/expose/900000001",
+    "title": "Helle 2-Zimmer-Wohnung mit Balkon und Einbauküche",
+    "utag": {"obj_regio1": "Berlin", "obj_regio2": "Berlin", "obj_regio3": "Mitte_Bezirk", "obj_regio4": "Moabit",
+             "obj_zipCode": "10551", "obj_baseRent": "890.5", "obj_serviceCharge": "180", "obj_heatingCosts": "90",
+             "obj_totalRent": "1160.5", "obj_noRooms": "2", "obj_livingSpace": "58.4", "obj_floor": "3",
+             "obj_hasKitchen": "y", "obj_balcony": "y", "obj_lift": "n", "obj_petsAllowed": "no_information",
+             "obj_picturecount": "9", "obj_privateOffer": "false"},
+    "expose": {"isDeactivated": false, "imageCount": 9, "baseRent": "890.5", "totalRent": "1160.5"},
+    "contact": {"plusOnly": false, "wbsRequired": false,
+                "formConfig": {"salutation": "MANDATORY", "firstName": "MANDATORY", "emailAddress": "MANDATORY", "message": "OPTIONAL"}},
+    "labels": {"Kaltmiete": "890,50 €", "Heizkosten": "+ 90 €", "Gesamtmiete": "1.160,50 €",
+               "Kaution o. Genossenschafts\u00adanteile": "3 Nettokaltmieten", "Bezugsfrei ab": "01.04.2027"},
+    "sections": {"Objektbeschreibung": "Ruhige Wohnung im Seitenflügel, unbefristeter Mietvertrag.", "Lage": "Nahe U-Bahn."}
+  },
+  {
+    "_note": "Synthetic. Over budget.",
+    "kind": "expose", "id": "900000002", "title": "Penthouse mit Dachterrasse",
+    "utag": {"obj_regio2": "Berlin", "obj_baseRent": "2100", "obj_totalRent": "2550", "obj_noRooms": "3",
+             "obj_livingSpace": "95", "obj_hasKitchen": "y", "obj_picturecount": "20"},
+    "expose": {"isDeactivated": false, "imageCount": 20},
+    "contact": {"plusOnly": false, "wbsRequired": false, "formConfig": {}},
+    "labels": {"Bezugsfrei ab": "sofort"}, "sections": {}
+  },
+  {
+    "_note": "Synthetic. Swap listing.",
+    "kind": "expose", "id": "900000003", "title": "Tauschwohnung: 2 Zimmer gegen 3 Zimmer",
+    "utag": {"obj_regio2": "Berlin", "obj_baseRent": "700", "obj_totalRent": "900", "obj_noRooms": "2",
+             "obj_livingSpace": "55", "obj_hasKitchen": "y", "obj_picturecount": "6"},
+    "expose": {"isDeactivated": false, "imageCount": 6},
+    "contact": {"plusOnly": false, "wbsRequired": false, "formConfig": {}},
+    "labels": {}, "sections": {"Objektbeschreibung": "Nur im Tausch."}
+  },
+  {
+    "_note": "Synthetic. Plus-only window still open; otherwise fine.",
+    "kind": "expose", "id": "900000004", "title": "2-Zimmer-Altbau mit Einbauküche",
+    "utag": {"obj_regio2": "Berlin", "obj_baseRent": "850", "obj_totalRent": "1100", "obj_noRooms": "2",
+             "obj_livingSpace": "60", "obj_hasKitchen": "y", "obj_picturecount": "8"},
+    "expose": {"isDeactivated": false, "imageCount": 8},
+    "contact": {"plusOnly": true, "plusWindowStart": "2026-12-07T10:00:00.000Z", "plusWindowHours": 48,
+                "wbsRequired": false, "formConfig": {}},
+    "labels": {"Bezugsfrei ab": "nach Vereinbarung"}, "sections": {}
+  },
+  {
+    "_note": "Synthetic. WBS required by the form flag.",
+    "kind": "expose", "id": "900000005", "title": "Geförderte Wohnung",
+    "utag": {"obj_regio2": "Berlin", "obj_baseRent": "600", "obj_totalRent": "800", "obj_noRooms": "2",
+             "obj_livingSpace": "52", "obj_hasKitchen": "y", "obj_picturecount": "5"},
+    "expose": {"isDeactivated": false, "imageCount": 5},
+    "contact": {"plusOnly": false, "wbsRequired": true, "formConfig": {}},
+    "labels": {}, "sections": {"Sonstiges": "WBS 140 erforderlich."}
+  },
+  {
+    "_note": "Synthetic. Temporary rental (end date).",
+    "kind": "expose", "id": "900000006", "title": "Möblierte Wohnung auf Zeit",
+    "utag": {"obj_regio2": "Berlin", "obj_baseRent": "900", "obj_totalRent": "1200", "obj_noRooms": "2",
+             "obj_livingSpace": "50", "obj_hasKitchen": "y", "obj_picturecount": "10"},
+    "expose": {"isDeactivated": false, "imageCount": 10, "endRentalDate": "2027-09-30"},
+    "contact": {"plusOnly": false, "wbsRequired": false, "formConfig": {}},
+    "labels": {"Bezugsfrei ab": "01.03.27"}, "sections": {}
+  },
+  {
+    "_note": "Synthetic. Removed listing (HTTP 410 page).",
+    "kind": "expose", "id": "900000007", "removed": true
+  },
+  {
+    "_note": "Synthetic. Block page: must not be stored.",
+    "kind": "expose", "id": "900000008", "blocked": true, "unknownPage": false
+  },
+  {
+    "_note": "Synthetic. No analytics data: labels only, estimated total rent, kitchen unknown.",
+    "kind": "expose", "id": "900000009", "title": "Gemütliche Wohnung",
+    "utag": {}, "expose": {"isDeactivated": false, "imageCount": 4},
+    "contact": {"plusOnly": false, "wbsRequired": false, "formConfig": {}},
+    "labels": {"Kaltmiete": "950 €", "Nebenkosten": "+ 150 €", "Heizkosten": "keine Angabe",
+               "Geschätzte Gesamtmiete": "1.230 €", "Zimmer": "2,5", "Wohnfläche ca.": "64,5 m²",
+               "Bezugsfrei ab": "15.03.2027", "Haustiere": "Nein"},
+    "sections": {"Objektbeschreibung": "Wohnung im Erdgeschoss."}
+  }
+]

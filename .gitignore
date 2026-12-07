@@ -1,0 +1,19 @@
+# Personal data must never be committed.
+# The plugin stores user data in ${CLAUDE_PLUGIN_DATA}, outside this repo;
+# these patterns are a safety net for local testing.
+profile.json
+*.local.json
+data/
+messages/
+listings*.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

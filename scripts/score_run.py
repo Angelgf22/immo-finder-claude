@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Phase 3 of /immo-finder:search: area data, scoring, shortlist and report.
+
+    python score_run.py enrich       --store S --profile P --cache DIR
+    python score_run.py score        --store S --profile P --template-de T --batch-out scorer_batch.json
+    python score_run.py apply-scores --store S --batch scorer_batch.json --scores scores.json --final-out final_batch.json
+    python score_run.py apply-check  --store S --batch final_batch.json --check check.json
+    python score_run.py report       --store S --out report.md [--since ISO]
+
+All commands print JSON to stdout (report also writes Markdown).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from commute import commute  # noqa: E402
+from geo import geocode, locate_listing, safe_area_facts  # noqa: E402
+from net import HttpError  # noqa: E402
+from score import score  # noqa: E402
+from store import Store  # noqa: E402
+
+CANDIDATES = ("triaged", "unsure")
+MAX_SCORED_PER_RUN = 15
+SHORTLIST_SIZE = 8  # Opus sees at most this many listings per run
+REVIEW_FIELDS = ("summary", "pros", "cons", "greeting_de", "greeting_en", "listing_hook_de", "listing_hook_en")
+LISTING_FIELDS = (
+    "id", "url", "title", "city", "district", "neighbourhood", "postcode", "cold_rent", "warm_rent",
+    "warm_rent_estimated", "heating_included", "deposit", "rooms", "living_space", "floor", "available_from",
+    "available_kind", "fitted_kitchen", "balcony", "elevator", "pets", "photo_count", "private_offer",
+    "plus_only_until", "description_excerpt",
+)
+
+
+def _load(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _out(obj) -> int:
+    print(json.dumps(obj, ensure_ascii=False, indent=1))
+    return 0
+
+
+def _compact(entry: dict) -> dict:
+    data = {k: entry.get(k) for k in LISTING_FIELDS}
+    data.update(triage=(entry.get("triage") or {}).get("reasons"), area=entry.get("area"),
+                commute=entry.get("commute"), geo_precision=(entry.get("geo") or {}).get("precision"),
+                score=entry.get("score"))
+    return data
+
+
+def cmd_enrich(args) -> int:
+    store, profile, cache = Store(args.store), _load(args.profile), Path(args.cache)
+    loc = profile.get("location") or {}
+    commute_cfg = loc.get("commute") if loc.get("mode") in ("commute", "both") else None
+    destination, problems = None, []
+    if commute_cfg:
+        try:
+            destination = geocode(commute_cfg["destination"], cache / "geo")
+        except HttpError as exc:
+            problems.append(f"destination geocoding failed: {exc}")
+        if destination is None:
+            problems.append("commute destination not found; commute will be skipped")
+    done = 0
+    for entry in store.by_status(*CANDIDATES):
+        if entry.get("area") and (entry.get("commute") or not destination):
+            continue
+        try:
+            point = locate_listing(entry, cache / "geo")
+        except HttpError as exc:
+            problems.append(f"{entry['id']}: geocoding failed ({exc})")
+            continue
+        if not point:
+            problems.append(f"{entry['id']}: location not found")
+            continue
+        entry["geo"] = point
+        entry["area"] = safe_area_facts(point["lat"], point["lon"], cache / "area")
+        if destination:
+            entry["commute"] = commute((point["lat"], point["lon"]), destination,
+                                       commute_cfg.get("transport", "public_transport"), cache / "commute")
+        done += 1
+        store.save()  # save as we go: API calls are slow
+    return _out({"enriched": done, "problems": problems})
+
+
+def cmd_score(args) -> int:
+    store, profile = Store(args.store), _load(args.profile)
+    template = Path(args.template_de).read_text(encoding="utf-8") if args.template_de else ""
+    rejected, scored = [], []
+    for entry in store.by_status(*CANDIDATES):
+        result = score(entry, profile)
+        entry["score"] = result
+        if result["commute_over_limit"]:
+            store.set_status(entry["id"], "rejected", f"commute {entry['commute']['minutes']} min over limit")
+            rejected.append(entry["id"])
+        else:
+            scored.append(entry)
+    scored.sort(key=lambda e: e["score"]["base_score"], reverse=True)
+    batch = scored[:MAX_SCORED_PER_RUN]
+    store.save()
+    Path(args.batch_out).write_text(json.dumps({
+        "profile": {"household": profile.get("household"), "area": profile.get("area"),
+                    "location": {"city": (profile.get("location") or {}).get("city")}},
+        "template_de": template, "listings": [_compact(e) for e in batch],
+    }, ensure_ascii=False, indent=1), encoding="utf-8")
+    return _out({"to_scorer": len(batch), "rejected_commute": rejected,
+                 "left_for_next_run": max(0, len(scored) - len(batch))})
+
+
+def _clean_review(item: dict) -> dict:
+    review = {}
+    for key in REVIEW_FIELDS:
+        value = item.get(key)
+        if key in ("pros", "cons"):
+            review[key] = [str(v)[:80] for v in value][:3] if isinstance(value, list) else []
+        elif isinstance(value, str):
+            review[key] = value.strip()[:400]
+    return review
+
+
+def cmd_apply_scores(args) -> int:
+    store, batch, output = Store(args.store), _load(args.batch), _load(args.scores)
+    ids = [l["id"] for l in batch["listings"]]
+    items = {str(i.get("id")): i for i in (output.get("results") if isinstance(output, dict) else output) or []
+             if isinstance(i, dict)}
+    problems, ranked = [], []
+    for lid in ids:
+        entry, item = store.get(lid), items.get(lid)
+        if entry is None:
+            continue
+        base = entry["score"]["base_score"]
+        if item is None:
+            problems.append(f"{lid}: missing from scorer output")
+            entry["review"], adjustment = {}, 0
+        else:
+            adjustment = item.get("adjustment") if isinstance(item.get("adjustment"), int) else 0
+            adjustment = max(-10, min(10, adjustment))
+            entry["review"] = _clean_review(item)
+            if adjustment:
+                entry["review"]["adjustment_reason"] = str(item.get("adjustment_reason") or "")[:200]
+        entry["score"]["adjustment"] = adjustment
+        entry["score"]["final"] = max(0, min(100, base + adjustment))
+        store.set_status(lid, "scored")
+        ranked.append(entry)
+    ranked.sort(key=lambda e: e["score"]["final"], reverse=True)
+    shortlist = [e for e in ranked if e.get("review")][:SHORTLIST_SIZE]
+    store.save()
+    final_batch = {"template_de": batch.get("template_de", ""),
+                   "listings": [dict(_compact(e), review=e["review"]) for e in shortlist]}
+    Path(args.final_out).write_text(json.dumps(final_batch, ensure_ascii=False, indent=1), encoding="utf-8")
+    return _out({"scored": len(ranked), "shortlist": [e["id"] for e in shortlist], "problems": problems})
+
+
+def cmd_apply_check(args) -> int:
+    store, batch, output = Store(args.store), _load(args.batch), _load(args.check)
+    items = {str(i.get("id")): i for i in (output.get("results") if isinstance(output, dict) else output) or []
+             if isinstance(i, dict)}
+    counts, problems = Counter(), []
+    for listing in batch["listings"]:
+        lid, entry = listing["id"], store.get(listing["id"])
+        item = items.get(lid)
+        if entry is None:
+            continue
+        if item is None:
+            problems.append(f"{lid}: missing from final check")
+            entry["check"] = {"ok": False, "issues": ["not checked"]}
+            counts["unchecked"] += 1
+            continue
+        fixes = {k: v for k, v in (item.get("fixes") or {}).items() if k in REVIEW_FIELDS}
+        entry["review"].update(_clean_review(fixes))
+        entry["check"] = {"ok": bool(item.get("ok")), "issues": [str(i)[:200] for i in item.get("issues") or []][:5],
+                          "fixed": sorted(fixes)}
+        if entry["check"]["ok"]:
+            store.set_status(lid, "ready_for_review")
+            counts["fixed" if fixes else "ok"] += 1
+        else:
+            counts["flagged"] += 1  # stays "scored"; the report shows the issue
+    store.save()
+    return _out({"counts": dict(counts), "problems": problems})
+
+
+def _row(e: dict) -> str:
+    def fmt(v, suffix=""):
+        return "?" if v is None else f"{v:g}{suffix}" if isinstance(v, (int, float)) else str(v)
+    place = " / ".join(x for x in (e.get("neighbourhood"), e.get("district")) if x) or "?"
+    warm = fmt(e.get("warm_rent"), " €") + (" (est.)" if e.get("warm_rent_estimated") else "")
+    commute = e.get("commute") or {}
+    commute_txt = f"{commute['minutes']} min" + (" (est.)" if commute.get("estimate") else "") if commute.get("minutes") else "–"
+    score = (e.get("score") or {}).get("final", (e.get("score") or {}).get("base_score", "?"))
+    summary = ((e.get("review") or {}).get("summary") or "").replace("|", "/")
+    return (f"| {score} | {place} | {warm} | {fmt(e.get('rooms'))} | {fmt(e.get('living_space'), ' m²')} | "
+            f"{e.get('available_from') or e.get('available_kind') or '?'} | {commute_txt} | {summary} | [open]({e.get('url')}) |")
+
+
+def cmd_report(args) -> int:
+    store = Store(args.store)
+    entries = list(store.listings.values())
+    if args.since:
+        entries = [e for e in entries if any(h.get("at", "") >= args.since for h in e.get("history") or [])]
+    ready = sorted(store.by_status("ready_for_review"), key=lambda e: -e["score"].get("final", 0))
+    flagged = [e for e in entries if e.get("status") == "scored" and e.get("check") and not e["check"]["ok"]]
+    reasons = Counter()
+    for e in entries:
+        if e.get("status") == "rejected":
+            reasons.update((e.get("filter") or {}).get("reasons") or ["triage or commute"])
+    head = "| Score | Area | Warm rent | Rooms | Size | Available | Commute | Summary | Link |\n|---|---|---|---|---|---|---|---|---|"
+    lines = ["# immo-finder report", "", f"## Ready for review ({len(ready)})", "", head, *[_row(e) for e in ready]]
+    if flagged:
+        lines += ["", "## Needs a look (final check flagged)", "", head, *[_row(e) for e in flagged],
+                  *[f"- {e['id']}: {'; '.join(e['check']['issues'])}" for e in flagged]]
+    if reasons:
+        lines += ["", "## Rejected this run", "", *[f"- {n} × {r}" for r, n in reasons.most_common()]]
+    lines += ["", "_Area facts: © OpenStreetMap contributors. Commute: VBB / Transitous when available, "
+              "otherwise a straight-line estimate. Scores are estimates; judge the flat at the viewing._"]
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return _out({"report": str(args.out), "ready": len(ready), "flagged": len(flagged), "rejected": dict(reasons)})
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("enrich"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--cache", required=True)
+    p = sub.add_parser("score"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--template-de"); p.add_argument("--batch-out", required=True)
+    p = sub.add_parser("apply-scores"); p.add_argument("--store", required=True); p.add_argument("--batch", required=True); p.add_argument("--scores", required=True); p.add_argument("--final-out", required=True)
+    p = sub.add_parser("apply-check"); p.add_argument("--store", required=True); p.add_argument("--batch", required=True); p.add_argument("--check", required=True)
+    p = sub.add_parser("report"); p.add_argument("--store", required=True); p.add_argument("--out", required=True); p.add_argument("--since")
+    args = parser.parse_args(argv)
+    return {"enrich": cmd_enrich, "score": cmd_score, "apply-scores": cmd_apply_scores,
+            "apply-check": cmd_apply_check, "report": cmd_report}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

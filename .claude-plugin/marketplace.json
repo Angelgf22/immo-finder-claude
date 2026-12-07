@@ -1,0 +1,14 @@
+{
+  "name": "immo-finder",
+  "owner": {
+    "name": "angelgf22",
+    "url": "https://github.com/angelgf22"
+  },
+  "plugins": [
+    {
+      "name": "immo-finder",
+      "source": "./",
+      "description": "Assisted ImmoScout24 rental search for any city in Germany."
+    }
+  ]
+}
