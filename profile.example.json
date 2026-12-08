@@ -70,7 +70,7 @@
   },
   "run": {
     "max_listings_per_run": 45,
-    "max_applications_per_run": 5,
-    "max_applications_per_day": 15
+    "max_applications_per_run": 30,
+    "max_applications_per_day": 30
   }
 }

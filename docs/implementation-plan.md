@@ -193,7 +193,7 @@ Feedback from the first real run: few results (10 listings per run, 6 of them Pl
 | [#1](https://github.com/angelgf22/immo-finder-claude/issues/1) | Search URL from the profile, read all result pages, pre-filter and rank before opening, Plus-only set aside, best 30 to review, counters | ✅ built (`search_url.py`, `prefilter.py`, `search_run.py results / pick / stats`) |
 | [#2](https://github.com/angelgf22/immo-finder-claude/issues/2) | AI commute estimate in triage, Transitous for finalists (5 s), shorter pauses, Opus only before sending | ✅ built (`score_run.py finalists`, `commute.py` Transitous-only, `apply_run.py check-batch / apply-check`) |
 | [#3](https://github.com/angelgf22/immo-finder-claude/issues/3) | Free budget, floor rules, max transfers, extra wishes, scam-risk indicator | ✅ built (`scam.py`, `listing.parse_floor`, new optional profile fields) |
-| [#4](https://github.com/angelgf22/immo-finder-claude/issues/4) | Like now, apply all liked in one batch afterwards | next |
+| [#4](https://github.com/angelgf22/immo-finder-claude/issues/4) | Like now, apply all liked in one batch afterwards | ✅ built (consent recorded on Like, `needs_new_ok`, batch apply skill) |
 
 ---
 

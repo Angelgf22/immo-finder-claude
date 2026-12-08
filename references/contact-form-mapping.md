@@ -24,8 +24,11 @@ The field **set** differs per listing; `scripts/apply_run.py queue` only returns
 
 - `applicationPackageCompleted` / anything about ImmoScout24's **Bewerbermappe** or document uploads.
 - Paid upsells (Plus, "Mieter-Profil", priority contact), newsletter or marketing checkboxes.
-- Privacy-policy / terms checkboxes: **the user ticks them**.
 - "Save profile" / "update my account data" options: leave as they are.
+
+## Only with the user's yes for this run
+
+- Privacy-notice checkbox ("Datenschutzerklärung zur Kenntnis genommen"): ticked by the plugin only when the user said yes at the start of that apply run; otherwise the user ticks it.
 
 ## Still to confirm on the first real run (logged in)
 

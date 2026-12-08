@@ -114,7 +114,7 @@ Then `AskUserQuestion`:
 
 ### Step 8 of 8 — Save, validate, log in
 
-1. Write `profile.json` (schema_version 1, same structure as `profile.example.json`). Add the `run` section with the defaults (45 listings opened per search, 5 applications per run, 15 per day) and tell the user in one line that these limits keep the plugin at human pace; they can lower them, and the validator caps them at 60 / 10 / 30.
+1. Write `profile.json` (schema_version 1, same structure as `profile.example.json`). Add the `run` section with the defaults (45 listings opened per search, 30 applications per run, 30 per day) and tell the user in one line that these limits keep the plugin at a reasonable pace; they can lower them, and the validator caps them at 60 / 30 / 30.
 2. Run `validate`. Fix every ERROR with the user. Show each WARNING in plain words and ask whether to keep or change the value (e.g. rent above ~40 % of income).
 3. Show `summary` and ask for a final OK.
 4. **ImmoScout24 login.** Open https://www.immobilienscout24.de in the chosen browser in a new tab. Ask the user to log in **themselves** (you never type passwords). Wait until they say they are done, then check the page shows a logged-in state (account menu instead of "Anmelden"). If a CAPTCHA or cookie banner appears, let the user handle it; when a consent banner needs a choice, prefer rejecting non-essential cookies.

@@ -14,7 +14,7 @@
 | `/immo-finder:message` | Your landlord message, written by Claude Opus following German rental-application best practices. Edit it in English; the German version (the one that is sent) is regenerated from it. |
 | `/immo-finder:search` | Opens an ImmoScout24 search built from your profile (rent, rooms, size, features, districts or a radius around your commute destination), reads every result page, drops clear mismatches and Plus-only listings you cannot contact yet, opens only the most promising new listings, triages them with Claude Haiku, estimates commutes, checks area facts and real routes (with transfers) for the 30 finalists only, and ranks them (deterministic score + Claude Sonnet). Listings already seen are never shown twice. A run takes about 5–10 minutes. |
 | `/immo-finder:review` | Shortlisted flats as compact cards, four at a time, each with a scam-risk indicator (🟢🟡🔴 and the reasons): like, dislike (with an optional reason) or decide later. Plus-only listings you like wait until their 48-hour window ends. |
-| `/immo-finder:apply` | Fills the contact form for the flats you liked and sends **only after you confirm**. |
+| `/immo-finder:apply` | Sends all the flats you liked in one batch: your Like (on a card showing the German opening line) is the confirmation. Opus double-checks the texts first; a flat whose text changed is shown again. You only solve CAPTCHAs. Up to 30 a day. |
 
 ## How it works
 
@@ -52,7 +52,7 @@ Each step stores its result in a local `listings.json` with a status history (`f
 | **Scripts first, models second** | Extraction, filtering, area data, scoring and caps are plain Python (standard library only, unit-tested). Models get small, pre-filtered batches and judge only what code cannot: wording, red flags, how a flat fits you. |
 | **Model ladder with a cost ceiling** | Haiku triages everything that passes the filters (and estimates the commute), Sonnet scores and writes card texts, Opus writes your message and double-checks only the flats you like, right before sending. Every skill and agent pins its model; Opus never above `high` effort; tests fail if this changes. |
 | **Unknown is not "no"** | Missing data never rejects a listing; it scores neutral and is shown as unknown. Estimates (warm rent, commute, approximate location) are labelled as such. |
-| **Human in the loop for everything outward** | No message leaves without you seeing the exact German text and form values. The plugin never solves CAPTCHAs, types passwords, accepts cookie banners or terms, uploads documents or buys anything. |
+| **Human in the loop for everything outward** | Nothing is sent to a flat you have not liked, and a Like is given on a card that shows the German line that will be added to your approved message; changed texts need a new OK. The plugin never solves CAPTCHAs, types passwords, accepts cookie banners or terms, uploads documents or buys anything; it ticks the privacy-notice box only if you say so for that run. |
 | **Edit in English, send in German** | You control the content in a language you are comfortable with; Opus keeps the German version natural and formal (*Sie*). Per-listing greeting and one-line hook show the landlord the ad was read. |
 | **Privacy by design** | Your profile, messages and listings live in `${CLAUDE_PLUGIN_DATA}` on your machine, outside the repository. Only the commute destination and listing locations are sent to public geodata APIs. Tests use synthetic data only. |
 
