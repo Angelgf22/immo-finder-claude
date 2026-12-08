@@ -10,7 +10,24 @@ Inspected on 2026-12-07 in a real browser, **not logged in**, read-only: one sea
 
 URL pattern: `https://www.immobilienscout24.de/Suche/de/<state>/<city>/wohnung-mieten?sorting=2`
 - `sorting=2` = **newest first** ("Aktualität (neueste zuerst)") ✅
-- Pagination: `&pagenumber=<n>`, 20 results per page ✅
+- Pagination: `&pagenumber=<n>`, 20 results per page ✅; follow `paging.next` from the structured data (it may rewrite filters into the path, e.g. `wohnung-mit-fahrstuhl-mieten`)
+
+### Search URL parameters (checked 2026-12-08, logged out) ✅
+
+| Filter | Parameter | Example |
+|---|---|---|
+| Warm rent max | `price=-<max>` + `pricetype=calculatedtotalrent` | `price=-1500.0` → chip "bis 1.500 € Warmmiete" |
+| Rooms | `numberofrooms=<min>-<max>` (either side optional) | `numberofrooms=2.0-` |
+| Living space | `livingspace=<min>-` | `livingspace=50.0-` |
+| Features | `equipment=` comma list | `builtinkitchen`, `balcony`, `lift` |
+| District (Berlin) | path `/Suche/de/berlin/berlin/<district-slug>/wohnung-mieten` | `treptow-koepenick` (ä→ae, ö→oe, ü→ue) |
+| Other city | path `/Suche/de/<state-slug>/<city-slug>/wohnung-mieten` | `/de/nordrhein-westfalen/koeln/` |
+| Radius | `/Suche/radius/wohnung-mieten?geocoordinates=<lat>;<lon>;<km>` | `centerofsearchaddress` is optional; the page rounds the radius for display |
+
+- An unknown city slug answers **HTTP 410** → the plugin keeps a radius fallback around the city centre.
+- With `pricetype=calculatedtotalrent` the result attributes show `totalRent` (warm) instead of `baseRent`; `extract_results.js` reads both. Some entries also carry `priceAssessment` (e.g. `FAIR_OFFER`).
+- `exclusioncriteria=swapflat` was ignored (dropped from `paging.next`), so swap listings are still filtered by title.
+- Result entries' addresses give the neighbourhood (Ortsteil), not the Bezirk; `wgs84Coordinate` only when the address is public.
 
 ### Structured data ✅
 The page embeds the full result model in a global object:

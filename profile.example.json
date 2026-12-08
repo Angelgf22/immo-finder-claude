@@ -65,7 +65,7 @@
     "about": "We are a working couple who enjoy cooking and cycling and are looking for a long-term home."
   },
   "run": {
-    "max_listings_per_run": 10,
+    "max_listings_per_run": 45,
     "max_applications_per_run": 5,
     "max_applications_per_day": 15
   }

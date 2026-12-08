@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Deterministic steps of /immo-finder:search. The skill calls these; models only do the triage.
 
-    python search_run.py unseen       --store S --profile P --results results.json
+    python search_run.py results      --store S --profile P --results page.json      (once per result page)
+    python search_run.py pick         --store S --profile P [--center LAT,LON --radius KM]
     python search_run.py ingest       --store S --profile P --raw raw.json --batch-out batch.json [--results results.json]
-    python search_run.py apply-triage --store S --batch batch.json --triage triage.json
+    python search_run.py apply-triage --store S --batch batch.json --triage t1.json [--triage t2.json …]
     python search_run.py pause        [--min 15] [--max 45]
     python search_run.py summary      --store S [--since ISO-TIMESTAMP]
+    python search_run.py stats        --store S
 
 All commands print JSON to stdout.
 """
@@ -17,18 +19,23 @@ import random
 import sys
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from hard_filter import hard_filter  # noqa: E402
 from listing import normalize  # noqa: E402
+from prefilter import rank, result_reasons, result_record  # noqa: E402
 from store import Store  # noqa: E402
 
-DEFAULT_MAX_LISTINGS = 10
-HARD_CAP_LISTINGS = 20
+DEFAULT_MAX_LISTINGS = 45   # listings opened per run; the best 30 of them reach review
+HARD_CAP_LISTINGS = 60
+MAX_RESULT_PAGES = 30       # 20 results per page; the skill stops earlier when pages hold nothing new
+PLUS_WINDOW = timedelta(hours=48)
 TRIAGE_VERDICTS = {"pass", "reject", "unsure"}
+TRIAGE_CHUNK = 15  # listings per triage agent call
 # Fields the triage model needs; everything else stays out of its prompt to save tokens.
 TRIAGE_FIELDS = (
     "id", "title", "district", "neighbourhood", "cold_rent", "warm_rent", "warm_rent_estimated",
@@ -52,20 +59,97 @@ def max_listings(profile: dict) -> int:
     return max(1, min(int(wanted), HARD_CAP_LISTINGS))
 
 
-def cmd_unseen(args) -> int:
+def cmd_results(args) -> int:
+    """Store one result page: new listings become candidates, rejected or plus_only. Nothing is opened."""
     store, profile, results = Store(args.store), _load(args.profile), _load(args.results)
     if results.get("blocked"):
         return _out({"blocked": True, "message": "CAPTCHA or block page: ask the user to solve it, then retry."})
-    entries = results.get("entries") or []
-    unseen = [e for e in entries if not store.seen(e["id"])]
+    if not results.get("structured", True) and not results.get("entries"):
+        return _out({"no_results_list": True, "message": "No result list on this page (wrong URL?): use the fallback."})
+    has_plus = bool(profile.get("immoscout_plus"))
+    counts, new = Counter(), 0
+    for item in results.get("entries") or []:
+        if not item.get("id"):
+            continue
+        existing = store.get(item["id"])
+        if existing is not None:
+            counts["known"] += 1
+            if existing.get("status") == "candidate":  # refresh what the result page shows
+                existing.update({k: v for k, v in result_record(item).items() if v is not None})
+            continue
+        new += 1
+        record = result_record(item)
+        reasons = result_reasons(record, profile)
+        entry = store.upsert(record)
+        if reasons:
+            entry["filter"] = {"verdict": "reject", "reasons": reasons, "unknowns": [], "flags": [], "stage": "results"}
+            store.set_status(entry["id"], "rejected", ",".join(reasons))
+            counts.update(f"rejected:{r}" for r in reasons)
+        elif record["result_plus_only"] and not has_plus:
+            store.set_status(entry["id"], "plus_only", "MieterPlus only for now")
+            counts["plus_only"] += 1
+        else:
+            store.set_status(entry["id"], "candidate")
+            counts["candidate"] += 1
+    store.save()
+    paging = results.get("paging") or {}
+    return _out({"page": paging.get("page"), "pages": paging.get("pages"), "hits": paging.get("hits"),
+                 "new": new, "counts": dict(counts), "next_page": paging.get("next"),
+                 "nothing_new": new == 0, "max_pages": MAX_RESULT_PAGES})
+
+
+def plus_window_over(entry: dict, now: datetime) -> bool:
+    until = entry.get("plus_only_until")
+    try:
+        if until:
+            return datetime.fromisoformat(until) <= now
+        first = datetime.fromisoformat(entry.get("first_seen"))
+        return first + PLUS_WINDOW <= now
+    except (TypeError, ValueError):
+        return False
+
+
+def cmd_pick(args) -> int:
+    """Rank every candidate (and Plus-only listings whose window ended) and choose what to open."""
+    store, profile = Store(args.store), _load(args.profile)
+    now = datetime.now(timezone.utc)
+    has_plus = bool(profile.get("immoscout_plus"))
+    center = None
+    if args.center:
+        lat, lon = (float(x) for x in args.center.split(","))
+        center = {"lat": lat, "lon": lon}
+    eligible = store.by_status("candidate") + [
+        e for e in store.by_status("plus_only") if has_plus or plus_window_over(e, now)]
+    for entry in eligible:
+        entry["prerank"] = rank(entry, profile, center, args.radius)
+    eligible.sort(key=lambda e: e["prerank"], reverse=True)
     limit = max_listings(profile)
-    return _out({
-        "page_entries": len(entries),
-        "already_seen": len(entries) - len(unseen),
-        "to_open": [e["id"] for e in unseen[:limit]],
-        "left_for_next_run": max(0, len(unseen) - limit),
-        "next_page": (results.get("paging") or {}).get("next"),
-    })
+    store.save()
+    waiting = len(store.by_status("plus_only")) - sum(1 for e in eligible if e.get("status") == "plus_only")
+    return _out({"eligible": len(eligible), "to_open": [e["id"] for e in eligible[:limit]],
+                 "left_for_next_run": max(0, len(eligible) - limit), "plus_only_waiting": waiting})
+
+
+def stats(store: Store, now: Optional[datetime] = None) -> dict:
+    now = now or datetime.now(timezone.utc)
+    listings = list(store.listings.values())
+    by_status = Counter(l.get("status") for l in listings)
+    today = now.date().isoformat()
+    return {
+        "seen_total": len(listings),
+        "opened_total": sum(1 for l in listings if l.get("extractor_version") is not None),
+        "new_today": sum(1 for l in listings if (l.get("first_seen") or "").startswith(today)),
+        "applied_total": by_status.get("applied", 0),
+        "liked_waiting_to_apply": by_status.get("liked", 0),
+        "ready_for_review": by_status.get("ready_for_review", 0),
+        "plus_only_waiting": by_status.get("plus_only", 0),
+        "candidates_not_opened": by_status.get("candidate", 0),
+        "by_status": dict(by_status),
+    }
+
+
+def cmd_stats(args) -> int:
+    return _out(stats(Store(args.store)))
 
 
 def triage_profile(profile: dict) -> dict:
@@ -103,6 +187,10 @@ def cmd_ingest(args) -> int:
             continue
         result = hard_filter(record, profile, now)
         entry["filter"] = result
+        if result["verdict"] != "reject" and "plus_only" in result["flags"]:
+            store.set_status(entry["id"], "plus_only", f"MieterPlus only until {record.get('plus_only_until')}")
+            counts["plus_only"] += 1
+            continue
         if result["verdict"] == "reject":
             store.set_status(entry["id"], "rejected", ",".join(result["reasons"]))
             counts.update(f"rejected:{r}" for r in result["reasons"])
@@ -114,12 +202,20 @@ def cmd_ingest(args) -> int:
             compact["flags"] = result["flags"]
             batch.append(compact)
     store.save()
-    Path(args.batch_out).write_text(
+    out_path = Path(args.batch_out)
+    out_path.write_text(
         json.dumps({"profile": triage_profile(profile), "listings": batch}, ensure_ascii=False, indent=1),
         encoding="utf-8",
     )
+    # Parts of at most TRIAGE_CHUNK listings, so several triage agents can run in parallel.
+    parts = []
+    for n, start in enumerate(range(0, len(batch), TRIAGE_CHUNK), 1):
+        part = out_path.with_name(f"{out_path.stem}.part{n}{out_path.suffix}")
+        part.write_text(json.dumps({"profile": triage_profile(profile), "listings": batch[start:start + TRIAGE_CHUNK]},
+                                   ensure_ascii=False, indent=1), encoding="utf-8")
+        parts.append(str(part))
     return _out({"stored": len(raws) - len(blocked), "blocked_or_unknown": blocked,
-                 "to_triage": len(batch), "counts": dict(counts)})
+                 "to_triage": len(batch), "triage_parts": parts, "counts": dict(counts)})
 
 
 def validate_triage(batch_ids: list[str], output) -> tuple[dict, list[str]]:
@@ -154,9 +250,18 @@ def validate_triage(batch_ids: list[str], output) -> tuple[dict, list[str]]:
 
 
 def cmd_apply_triage(args) -> int:
-    store, batch, output = Store(args.store), _load(args.batch), _load(args.triage)
+    store, batch = Store(args.store), _load(args.batch)
+    merged, problems = [], []
+    for path in args.triage:  # one file per triage agent call
+        output = _load(path)
+        items = output.get("results") if isinstance(output, dict) else output
+        if isinstance(items, list):
+            merged.extend(items)
+        else:
+            problems.append(f"{path}: output is not a list")
     ids = [str(l["id"]) for l in batch["listings"]]
-    verdicts, problems = validate_triage(ids, output)
+    verdicts, more = validate_triage(ids, {"results": merged})
+    problems += more
     status_for = {"pass": "triaged", "reject": "rejected", "unsure": "unsure"}
     counts = Counter()
     for lid, v in verdicts.items():
@@ -200,13 +305,15 @@ def cmd_summary(args) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("unseen"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--results", required=True)
+    p = sub.add_parser("results"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--results", required=True)
+    p = sub.add_parser("pick"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--center"); p.add_argument("--radius", type=float)
+    p = sub.add_parser("stats"); p.add_argument("--store", required=True)
     p = sub.add_parser("ingest"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--raw", required=True); p.add_argument("--batch-out", required=True); p.add_argument("--results")
-    p = sub.add_parser("apply-triage"); p.add_argument("--store", required=True); p.add_argument("--batch", required=True); p.add_argument("--triage", required=True)
+    p = sub.add_parser("apply-triage"); p.add_argument("--store", required=True); p.add_argument("--batch", required=True); p.add_argument("--triage", required=True, action="append")
     p = sub.add_parser("pause"); p.add_argument("--min", type=float, default=15); p.add_argument("--max", type=float, default=45)
     p = sub.add_parser("summary"); p.add_argument("--store", required=True); p.add_argument("--since")
     args = parser.parse_args(argv)
-    return {"unseen": cmd_unseen, "ingest": cmd_ingest, "apply-triage": cmd_apply_triage,
+    return {"results": cmd_results, "pick": cmd_pick, "stats": cmd_stats, "ingest": cmd_ingest, "apply-triage": cmd_apply_triage,
             "pause": cmd_pause, "summary": cmd_summary}[args.cmd](args)
 
 

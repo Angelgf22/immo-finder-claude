@@ -116,8 +116,10 @@ class Pipeline(unittest.TestCase):
             results = {"kind": "results", "entries": [{"id": i} for i in RAW]}
             (tmp / "results.json").write_text(json.dumps(results), encoding="utf-8")
 
-            unseen = self.run_cmd("unseen", "--store", store, "--profile", profile, "--results", str(tmp / "results.json"))
-            self.assertEqual(len(unseen["to_open"]), 9)  # 9 fixtures, cap is 10
+            page = self.run_cmd("results", "--store", store, "--profile", profile, "--results", str(tmp / "results.json"))
+            self.assertEqual(page["new"], 9)
+            picked = self.run_cmd("pick", "--store", store, "--profile", profile)
+            self.assertEqual(len(picked["to_open"]), 9)  # 9 fixtures, all unknown on the result page
 
             ingest = self.run_cmd("ingest", "--store", store, "--profile", profile,
                                   "--raw", str(FIXTURES), "--batch-out", str(tmp / "batch.json"))
@@ -127,10 +129,13 @@ class Pipeline(unittest.TestCase):
             self.assertIn("900000001", batch_ids)
             self.assertNotIn("900000002", batch_ids)
             self.assertNotIn("form_fields", batch["listings"][0])  # kept out of the model prompt
+            self.assertNotIn("900000004", batch_ids)  # Plus-only window open: waits, no triage
+            self.assertEqual(Store(store).get("900000004")["status"], "plus_only")
+            self.assertIn("900000009", batch_ids)
 
             triage = {"results": [
                 {"id": "900000001", "verdict": "pass", "reasons": []},
-                {"id": "900000004", "verdict": "reject", "reasons": ["'nur befristet' in text"]},
+                {"id": "900000009", "verdict": "reject", "reasons": ["'nur befristet' in text"]},
                 {"id": "999", "verdict": "pass"},
             ]}
             (tmp / "triage.json").write_text(json.dumps(triage), encoding="utf-8")
@@ -139,13 +144,15 @@ class Pipeline(unittest.TestCase):
             self.assertTrue(any("unexpected item" in p for p in applied["problems"]))
             s = Store(store)
             self.assertEqual(s.get("900000001")["status"], "triaged")
-            self.assertEqual(s.get("900000004")["status"], "rejected")
-            self.assertIsNone(s.get("900000008"))  # blocked page not stored, retried next run
-            for lid in set(batch_ids) - {"900000001", "900000004"}:
+            self.assertEqual(s.get("900000009")["status"], "rejected")
+            self.assertEqual(s.get("900000008")["status"], "candidate")  # blocked page: still a candidate, retried
+            for lid in set(batch_ids) - {"900000001", "900000009"}:
                 self.assertEqual(s.get(lid)["status"], "unsure")  # missing from output
 
-            again = self.run_cmd("unseen", "--store", store, "--profile", profile, "--results", str(tmp / "results.json"))
-            self.assertEqual(again["to_open"], ["900000008"])
+            again = self.run_cmd("results", "--store", store, "--profile", profile, "--results", str(tmp / "results.json"))
+            self.assertTrue(again["nothing_new"])
+            picked = self.run_cmd("pick", "--store", store, "--profile", profile)
+            self.assertEqual(picked["to_open"], ["900000008"])
 
     def test_scam_signal_never_passes(self):
         verdicts, _ = search_run.validate_triage(["1"], {"results": [
@@ -158,8 +165,8 @@ class Pipeline(unittest.TestCase):
         self.assertTrue(problems)
 
     def test_run_cap(self):
-        self.assertEqual(search_run.max_listings({"run": {"max_listings_per_run": 500}}), 20)
-        self.assertEqual(search_run.max_listings({}), 10)
+        self.assertEqual(search_run.max_listings({"run": {"max_listings_per_run": 500}}), search_run.HARD_CAP_LISTINGS)
+        self.assertEqual(search_run.max_listings({}), search_run.DEFAULT_MAX_LISTINGS)
 
 
 if __name__ == "__main__":

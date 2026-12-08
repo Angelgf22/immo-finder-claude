@@ -12,7 +12,7 @@
 |---|---|
 | `/immo-finder:setup` | Guided questions: city (any German city), household, budget, dates, flat features, districts or commute time, area priorities and application details. Every preference has a "Flexible" option. Saves a local profile and has you log in to ImmoScout24 yourself. |
 | `/immo-finder:message` | Your landlord message, written by Claude Opus following German rental-application best practices. Edit it in English; the German version (the one that is sent) is regenerated from it. |
-| `/immo-finder:search` | Reads the ImmoScout24 search you have open, opens a few new listings at human pace, filters them with deterministic rules and triages the rest with Claude Haiku, adds area facts and commute times, scores them (deterministic score + Claude Sonnet) and has Claude Opus check the top 8 before you see them. |
+| `/immo-finder:search` | Opens an ImmoScout24 search built from your profile (rent, rooms, size, features, districts or a radius around your commute destination), reads every result page, drops clear mismatches and Plus-only listings you cannot contact yet, opens only the most promising new listings, triages them with Claude Haiku, adds area facts and commute times, and ranks the best 30 (deterministic score + Claude Sonnet; Claude Opus double-checks the top 8). Listings already seen are never shown twice. |
 | `/immo-finder:review` | Shortlisted flats as compact cards, four at a time: like, dislike (with an optional reason) or decide later. Plus-only listings you like wait until their 48-hour window ends. |
 | `/immo-finder:apply` | Fills the contact form for the flats you liked and sends **only after you confirm**. |
 
@@ -22,13 +22,13 @@
 flowchart LR
     subgraph You
         S["/setup<br/>profile + login"]
-        B["Your ImmoScout24 search<br/>(open in your browser)"]
+        B["ImmoScout24 search<br/>built from your profile"]
         R["/review<br/>like · dislike"]
         C{"Confirm each<br/>message + form"}
         K["Solve CAPTCHA<br/>tick privacy box"]
     end
     subgraph Scripts ["Python scripts (deterministic)"]
-        X["extract + normalize<br/>read-only page data"]
+        X["result pages → prefilter + rank<br/>open the best, normalize"]
         F["hard filters<br/>budget · rooms · dates · WBS"]
         A["area facts + commute<br/>OSM · VBB · Transitous"]
         SC["base score 0–100<br/>explainable parts"]
@@ -48,7 +48,7 @@ Each step stores its result in a local `listings.json` with a status history (`f
 
 | Decision | Why |
 |---|---|
-| **Assisted mode** instead of a crawler | ImmoScout24's terms forbid bots querying its database. The plugin only reads pages you open, at most 10 listings per run (hard cap 20), with random 15–45 s pauses, and only when you start it. |
+| **Assisted mode** instead of a crawler | ImmoScout24's terms forbid bots querying its database. The plugin runs one search built from your own profile, reads result pages first so it only opens promising listings (45 per run by default, hard cap 60), pauses between pages, and only runs when you start it. |
 | **Scripts first, models second** | Extraction, filtering, area data, scoring and caps are plain Python (standard library only, unit-tested). Models get small, pre-filtered batches and judge only what code cannot: wording, red flags, how a flat fits you. |
 | **Model ladder with a cost ceiling** | Haiku triages everything that passes the filters, Sonnet scores and writes card texts, Opus checks at most 8 shortlisted listings and writes your message. Every skill and agent pins its model; Opus never above `high` effort; tests fail if this changes. |
 | **Unknown is not "no"** | Missing data never rejects a listing; it scores neutral and is shown as unknown. Estimates (warm rent, commute, approximate location) are labelled as such. |
