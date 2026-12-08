@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from commute import commute, reset_failures  # noqa: E402
 from geo import _area_failures, geocode, locate_listing, safe_area_facts  # noqa: E402
 from net import HttpError  # noqa: E402
+from scam import rent_reference, scam_risk  # noqa: E402
 from score import score  # noqa: E402
 from store import Store  # noqa: E402
 
@@ -52,6 +53,7 @@ def _out(obj) -> int:
 def _compact(entry: dict) -> dict:
     data = {k: entry.get(k) for k in LISTING_FIELDS}
     data.update(triage=(entry.get("triage") or {}).get("reasons"), area=entry.get("area"),
+                scam_risk=entry.get("scam_risk"),
                 commute=entry.get("commute"), geo_precision=(entry.get("geo") or {}).get("precision"),
                 score=entry.get("score"))
     return data
@@ -63,15 +65,23 @@ def _only(args) -> Optional[set]:
     return {str(i) for i in _load(args.only).get("ids", [])}
 
 
+def _commute_reason(entry: dict, result: dict) -> str:
+    c = entry.get("commute") or {}
+    est = " (estimate)" if c.get("estimate") else ""
+    if result["commute_over_limit"]:
+        return f"commute {c.get('minutes')} min over limit{est}"
+    return f"{c.get('transfers')} transfers, more than allowed{est}"
+
+
 def cmd_finalists(args) -> int:
     """Rank all candidates with the triage commute estimate (no API calls) and keep the best FINALISTS."""
     store, profile = Store(args.store), _load(args.profile)
     rejected, ranked = [], []
     for entry in store.by_status(*CANDIDATES):
         result = score(entry, profile)
-        if result["commute_over_limit"]:
+        if result["commute_over_limit"] or result["transfers_over_limit"]:
             entry["score"] = result
-            store.set_status(entry["id"], "rejected", f"commute ~{entry['commute']['minutes']} min over limit (estimate)")
+            store.set_status(entry["id"], "rejected", _commute_reason(entry, result))
             rejected.append(entry["id"])
         else:
             ranked.append((result["base_score"], entry["id"]))
@@ -128,14 +138,15 @@ def cmd_score(args) -> int:
     store, profile = Store(args.store), _load(args.profile)
     template = Path(args.template_de).read_text(encoding="utf-8") if args.template_de else ""
     rejected, scored, only = [], [], _only(args)
+    reference = rent_reference(store.listings.values(), (profile.get("location") or {}).get("city"))
     for entry in store.by_status(*CANDIDATES):
         if only is not None and entry["id"] not in only:
             continue
+        entry["scam_risk"] = scam_risk(entry, reference)
         result = score(entry, profile)
         entry["score"] = result
-        if result["commute_over_limit"]:
-            store.set_status(entry["id"], "rejected", f"commute {entry['commute']['minutes']} min over limit"
-                             + (" (estimate)" if entry["commute"].get("estimate") else ""))
+        if result["commute_over_limit"] or result["transfers_over_limit"]:
+            store.set_status(entry["id"], "rejected", _commute_reason(entry, result))
             rejected.append(entry["id"])
         else:
             scored.append(entry)
@@ -144,7 +155,8 @@ def cmd_score(args) -> int:
     store.save()
     Path(args.batch_out).write_text(json.dumps({
         "profile": {"household": profile.get("household"), "area": profile.get("area"),
-                    "location": {"city": (profile.get("location") or {}).get("city")}},
+                    "location": {"city": (profile.get("location") or {}).get("city")},
+                    "extra_wishes": (profile.get("search") or {}).get("extra_wishes")},
         "template_de": template, "listings": [_compact(e) for e in batch],
     }, ensure_ascii=False, indent=1), encoding="utf-8")
     return _out({"to_scorer": len(batch), "rejected_commute": rejected,
@@ -239,8 +251,12 @@ def _row(e: dict) -> str:
             commute_txt += f" · {commute['transfers']} transfer{'s' if commute['transfers'] != 1 else ''}"
     score = (e.get("score") or {}).get("final", (e.get("score") or {}).get("base_score", "?"))
     summary = ((e.get("review") or {}).get("summary") or "").replace("|", "/")
+    risk = e.get("scam_risk") or {}
+    risk_txt = risk.get("emoji", "")
+    if risk.get("level") in ("medium", "high"):
+        risk_txt += " " + "; ".join(risk.get("signals") or []).replace("|", "/")
     return (f"| {score} | {place} | {warm} | {fmt(e.get('rooms'))} | {fmt(e.get('living_space'), ' m²')} | "
-            f"{e.get('available_from') or e.get('available_kind') or '?'} | {commute_txt} | {summary} | [open]({e.get('url')}) |")
+            f"{e.get('available_from') or e.get('available_kind') or '?'} | {commute_txt} | {risk_txt} | {summary} | [open]({e.get('url')}) |")
 
 
 def cmd_report(args) -> int:
@@ -254,7 +270,8 @@ def cmd_report(args) -> int:
     for e in entries:
         if e.get("status") == "rejected":
             reasons.update((e.get("filter") or {}).get("reasons") or ["triage or commute"])
-    head = "| Score | Area | Warm rent | Rooms | Size | Available | Commute | Summary | Link |\n|---|---|---|---|---|---|---|---|---|"
+    head = ("| Score | Area | Warm rent | Rooms | Size | Available | Commute | Scam risk | Summary | Link |\n"
+            "|---|---|---|---|---|---|---|---|---|---|")
     lines = ["# immo-finder report", "", f"## Ready for review ({len(ready)})", "", head, *[_row(e) for e in ready]]
     if flagged:
         lines += ["", "## Needs a look (final check flagged)", "", head, *[_row(e) for e in flagged],

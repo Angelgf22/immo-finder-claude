@@ -23,6 +23,8 @@ REASONS = {
     "no_fitted_kitchen": "no fitted kitchen",
     "no_balcony": "no balcony",
     "no_elevator": "no elevator",
+    "ground_floor": "ground floor or basement",
+    "high_floor_no_elevator": "floor too high without an elevator",
     "wbs_required": "WBS certificate required",
     "no_pets": "pets not allowed",
 }
@@ -107,6 +109,20 @@ def hard_filter(listing: dict, profile: dict, now: Optional[datetime] = None) ->
                 reasons.append(reason)
             elif listing.get(field) is None:
                 unknowns.append(field)
+
+    level, kind = listing.get("floor_level"), listing.get("floor_kind")
+    if search.get("no_ground_floor"):
+        if kind in ("ground", "basement"):
+            reasons.append("ground_floor")
+        elif kind in (None, "raised_ground"):
+            unknowns.append("floor")  # triage reads "Erdgeschoss" / "Hochparterre" in the text
+    max_floor = search.get("max_floor_without_elevator")
+    if max_floor is not None and listing.get("elevator") is not True:
+        high = (level is not None and level > max_floor) or (kind == "top" and level is None)
+        if high and listing.get("elevator") is False and level is not None:
+            reasons.append("high_floor_no_elevator")
+        elif high or level is None:
+            unknowns.append("floor_and_elevator")
 
     if listing.get("wbs_required") and not household.get("has_wbs"):
         reasons.append("wbs_required")

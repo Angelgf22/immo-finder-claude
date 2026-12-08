@@ -25,7 +25,8 @@ Each listing has structured fields (including `address`, `postcode`, `neighbourh
   - target group excludes the household ("nur für Senioren", "nur Studenten", "Wohngemeinschaft", "nur Einzelperson" for 2 adults, "keine Haustiere" when the household has pets);
   - furnishing contradicts `search.furnished` (only if `furnished` or `unfurnished` is required);
   - a cost the rent must include (`search.included_costs_required`) is explicitly excluded (e.g. heating paid separately to a supplier, "Heizkosten nicht enthalten");
-  - a field listed in `unknowns` is answered by the text and fails the rule.
+  - a field listed in `unknowns` is answered by the text and fails the rule (e.g. `floor`: "im Erdgeschoss" when `search.no_ground_floor` is true; `floor_and_elevator`: "4. OG ohne Aufzug" when `search.max_floor_without_elevator` is 3);
+  - `search.extra_wishes` (free text from the user) states a **must** ("must allow cats", "no gas heating") and the listing clearly contradicts it. Wishes phrased as preferences never reject.
 - **unsure** — scam signals, contradictory data, or a rule you cannot check from the text.
 - **pass** — nothing in the listing contradicts the profile. Missing information is **not** a reason to reject.
 

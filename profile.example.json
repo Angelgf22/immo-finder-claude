@@ -24,9 +24,12 @@
     "fitted_kitchen": "required",
     "balcony": "preferred",
     "elevator": "flexible",
+    "no_ground_floor": true,
+    "max_floor_without_elevator": 3,
     "included_costs_required": ["heating"],
     "exclude_swap_listings": true,
-    "min_photos": 3
+    "min_photos": 3,
+    "extra_wishes": "Quiet bedroom facing the courtyard; space for two bikes."
   },
   "location": {
     "city": "Berlin",
@@ -35,7 +38,8 @@
     "commute": {
       "destination": "Alexanderplatz, 10178 Berlin",
       "max_minutes": 35,
-      "transport": "public_transport"
+      "transport": "public_transport",
+      "max_transfers": 1
     }
   },
   "area": {

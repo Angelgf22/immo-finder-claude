@@ -75,6 +75,7 @@ BERLIN_DISTRICTS = {
 # household's net income. Above this ratio we warn, we do not block.
 RENT_TO_INCOME_WARNING = 0.40
 MANY_PRIORITIES = 3
+MAX_WISHES_CHARS = 300
 RUN_LIMITS = {"max_listings_per_run": 60, "max_applications_per_run": 10, "max_applications_per_day": 30}
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -201,6 +202,14 @@ def validate(profile: dict, today: date | None = None) -> Report:
     photos = _require(profile, "search.min_photos", int, r)
     if photos is not None and photos < 0:
         r.error("search.min_photos cannot be negative")
+    # Optional finer criteria (missing = flexible).
+    _require(profile, "search.no_ground_floor", bool, r, nullable=True)
+    max_floor = _require(profile, "search.max_floor_without_elevator", int, r, nullable=True)
+    if max_floor is not None and not 0 <= max_floor <= 20:
+        r.error("search.max_floor_without_elevator must be between 0 and 20")
+    wishes = _require(profile, "search.extra_wishes", str, r, nullable=True)
+    if wishes and len(wishes) > MAX_WISHES_CHARS:
+        r.error(f"search.extra_wishes is longer than {MAX_WISHES_CHARS} characters")
     if rent and deposit and deposit > rent * 3:
         r.warn(
             "search.deposit_max is above 3x the rent; by law (§ 551 BGB) the deposit "
@@ -228,6 +237,9 @@ def validate(profile: dict, today: date | None = None) -> Report:
         if minutes and minutes > 120:
             r.warn("location.commute.max_minutes is over 2 hours")
         _enum(profile, "location.commute.transport", TRANSPORT, r)
+        transfers = _require(profile, "location.commute.max_transfers", int, r, nullable=True)
+        if transfers is not None and not 0 <= transfers <= 5:
+            r.error("location.commute.max_transfers must be between 0 and 5")
 
     # Area
     priorities = _subset(profile, "area.priorities", AREA_PRIORITIES, r)
