@@ -184,6 +184,19 @@ Done: CI workflow (Python 3.10–3.14), MIT licence, README diagram / design dec
 
 ---
 
+## v0.2.0 — Faster, wider search and a quicker flow (GitHub milestone)
+
+Feedback from the first real run: few results (10 listings per run, 6 of them Plus-only), far-away flats (straight-line commute estimates never rejected), slow runs (long pauses and transit API time-outs). Tracked as issues:
+
+| Issue | Scope | Status |
+|---|---|---|
+| [#1](https://github.com/angelgf22/immo-finder-claude/issues/1) | Search URL from the profile, read all result pages, pre-filter and rank before opening, Plus-only set aside, best 30 to review, counters | ✅ built (`search_url.py`, `prefilter.py`, `search_run.py results / pick / stats`) |
+| [#2](https://github.com/angelgf22/immo-finder-claude/issues/2) | AI commute estimate in triage, Transitous for finalists (5 s), shorter pauses, Opus only before sending | next |
+| [#3](https://github.com/angelgf22/immo-finder-claude/issues/3) | Free budget, floor rules, max transfers, extra wishes, scam-risk indicator | planned |
+| [#4](https://github.com/angelgf22/immo-finder-claude/issues/4) | Like now, apply all liked in one batch afterwards | planned |
+
+---
+
 ## Order and dependencies
 
 ```

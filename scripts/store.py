@@ -14,6 +14,8 @@ from typing import Optional
 SCHEMA_VERSION = 1
 
 STATUSES = {
+    "candidate",         # seen on a result page, passed the result-page filter, not opened yet
+    "plus_only",         # only MieterPlus members can contact it for now; retried when the window ends
     "rejected",          # hard filter or triage said no (see history reason)
     "filtered",          # passed the hard filter, waiting for triage
     "triaged",           # passed Haiku triage
@@ -59,6 +61,8 @@ class Store:
         existing = self.listings.get(lid)
         if existing:
             keep = {k: existing[k] for k in ("status", "history", "first_seen", "triage", "filter") if k in existing}
+            # Coordinates only appear on result pages; an expose record must not erase them.
+            keep.update({k: existing[k] for k in ("lat", "lon") if record.get(k) is None and existing.get(k) is not None})
             existing.clear()
             existing.update(record, **keep)
             return existing

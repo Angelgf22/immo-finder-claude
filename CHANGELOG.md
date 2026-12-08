@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 `1.0.0` will be tagged after the first supervised end-to-end run on a live ImmoScout24 contact form.
 
+### Changed
+- Search finds the 30 best new listings across all results ([#1](https://github.com/angelgf22/immo-finder-claude/issues/1)):
+  - the search URL is built from the profile (warm rent, rooms, size, required features; one URL per Berlin district, a radius around the commute destination, or the whole city) with a radius fallback;
+  - every result page is read and pre-filtered on what it shows (rent, rooms, size, swap and WBS titles) before any listing is opened; the rest is ranked by distance, price, size and photos;
+  - up to 45 listings are opened per run (hard cap 60); triage runs in parallel parts of 15; the best 30 reach review;
+  - Plus-only listings are set aside when the user has no MieterPlus and come back when their window ends;
+  - `search_run.py stats` counts listings seen, opened, applied and waiting, shown at the start and end of a run.
+
 ## [0.1.0] — 2026-12-07
 
 ### Added

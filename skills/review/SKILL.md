@@ -1,7 +1,7 @@
 ---
 name: review
 description: Like or dislike the flats immo-finder shortlisted. Shows each listing as a short card (score, area, rent, rooms, size, commute, pros and cons, link) and records the decision; liked flats are queued for /immo-finder:apply. Run after /immo-finder:search.
-argument-hint: "[max cards, default 12]"
+argument-hint: "[max cards, default 30]"
 disable-model-invocation: true
 allowed-tools: Read, AskUserQuestion, Bash(python *)
 model: sonnet
@@ -19,7 +19,7 @@ Files and runner:
 ## Steps
 
 1. Run `release` first (moves liked Plus-only listings whose window has ended to `liked`); mention released ones in one line.
-2. Run `pending --limit <arg or 12>`. If there are no cards, say so and suggest `/immo-finder:search`.
+2. Run `pending --limit <arg or 30>`. If there are no cards, say so and suggest `/immo-finder:search`.
 3. Show the cards **in groups of up to 4**. For each group:
    - Print one compact card per listing, numbered, e.g.
 

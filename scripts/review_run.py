@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Like / dislike review of shortlisted listings (/immo-finder:review).
 
-    python review_run.py pending  --store S --profile P [--limit 12]
+    python review_run.py pending  --store S --profile P [--limit 30]
     python review_run.py decide   --store S --profile P --set ID=like --set ID=dislike:too dark --set ID=later
     python review_run.py release  --store S --profile P
     python review_run.py feedback --store S
@@ -144,7 +144,7 @@ def cmd_feedback(args) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("pending"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--limit", type=int, default=12)
+    p = sub.add_parser("pending"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--limit", type=int, default=30)
     p = sub.add_parser("decide"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--set", action="append", default=[], required=True)
     p = sub.add_parser("release"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True)
     p = sub.add_parser("feedback"); p.add_argument("--store", required=True)

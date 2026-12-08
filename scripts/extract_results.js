@@ -46,6 +46,8 @@
       lat: coord ? coord.latitude : null,
       lon: coord ? coord.longitude : null,
       coldRent: attrs.baseRent ?? null,
+      warmRent: attrs.totalRent ?? null, // present when the search filters on warm rent
+      priceAssessment: attrs.priceAssessment ?? null,
       livingSpace: attrs.livingSpace ?? null,
       rooms: attrs.rooms ?? null,
       privateOffer: re.privateOffer === "true",

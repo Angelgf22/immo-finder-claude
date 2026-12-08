@@ -26,8 +26,8 @@ from score import score  # noqa: E402
 from store import Store  # noqa: E402
 
 CANDIDATES = ("triaged", "unsure")
-MAX_SCORED_PER_RUN = 15
-SHORTLIST_SIZE = 8  # Opus sees at most this many listings per run
+MAX_SCORED_PER_RUN = 30  # the best 30 of a run reach review
+SHORTLIST_SIZE = 8  # Opus double-checks at most this many (the top ones) per run
 REVIEW_FIELDS = ("summary", "pros", "cons", "greeting_de", "greeting_en", "listing_hook_de", "listing_hook_en")
 LISTING_FIELDS = (
     "id", "url", "title", "city", "district", "neighbourhood", "postcode", "cold_rent", "warm_rent",
@@ -145,7 +145,8 @@ def cmd_apply_scores(args) -> int:
                 entry["review"]["adjustment_reason"] = str(item.get("adjustment_reason") or "")[:200]
         entry["score"]["adjustment"] = adjustment
         entry["score"]["final"] = max(0, min(100, base + adjustment))
-        store.set_status(lid, "scored")
+        # Reviewable now; the Opus final check may still flag the top ones (they then go back to "scored").
+        store.set_status(lid, "ready_for_review" if entry["review"] else "scored")
         ranked.append(entry)
     ranked.sort(key=lambda e: e["score"]["final"], reverse=True)
     shortlist = [e for e in ranked if e.get("review")][:SHORTLIST_SIZE]
@@ -168,18 +169,20 @@ def cmd_apply_check(args) -> int:
             continue
         if item is None:
             problems.append(f"{lid}: missing from final check")
-            entry["check"] = {"ok": False, "issues": ["not checked"]}
-            counts["unchecked"] += 1
+            entry["check"] = {"ok": None, "issues": ["not checked"]}
+            counts["unchecked"] += 1  # stays reviewable, like listings below the top 8
             continue
         fixes = {k: v for k, v in (item.get("fixes") or {}).items() if k in REVIEW_FIELDS}
         entry["review"].update(_clean_review(fixes))
         entry["check"] = {"ok": bool(item.get("ok")), "issues": [str(i)[:200] for i in item.get("issues") or []][:5],
                           "fixed": sorted(fixes)}
         if entry["check"]["ok"]:
-            store.set_status(lid, "ready_for_review")
+            if entry.get("status") != "ready_for_review":
+                store.set_status(lid, "ready_for_review")
             counts["fixed" if fixes else "ok"] += 1
         else:
-            counts["flagged"] += 1  # stays "scored"; the report shows the issue
+            store.set_status(lid, "scored", "final check flagged an issue")
+            counts["flagged"] += 1  # back to "scored"; the report shows the issue
     store.save()
     return _out({"counts": dict(counts), "problems": problems})
 
@@ -203,7 +206,7 @@ def cmd_report(args) -> int:
     if args.since:
         entries = [e for e in entries if any(h.get("at", "") >= args.since for h in e.get("history") or [])]
     ready = sorted(store.by_status("ready_for_review"), key=lambda e: -e["score"].get("final", 0))
-    flagged = [e for e in entries if e.get("status") == "scored" and e.get("check") and not e["check"]["ok"]]
+    flagged = [e for e in entries if e.get("status") == "scored" and e.get("check") and e["check"]["ok"] is False]
     reasons = Counter()
     for e in entries:
         if e.get("status") == "rejected":
