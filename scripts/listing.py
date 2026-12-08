@@ -145,6 +145,35 @@ def _deposit(raw_value: Optional[str], cold_rent: Optional[float]) -> Optional[f
     return amount
 
 
+_FLOOR_NUM_RE = re.compile(r"-?\d+")
+
+
+def parse_floor(value: Any) -> tuple[Optional[int], Optional[str]]:
+    """Floor as (level, kind). kind: basement | ground | raised_ground | upper | top.
+
+    '0' / 'EG' / 'Erdgeschoss' -> (0, ground); 'Hochparterre' -> (0, raised_ground);
+    'Souterrain' / 'UG' / '-1' -> (-1, basement); '3 von 5' / '3. OG' -> (3, upper); 'DG' -> (None, top).
+    """
+    if value is None or isinstance(value, bool):
+        return None, None
+    text = str(value).strip().lower()
+    if not text:
+        return None, None
+    if "hochparterre" in text:
+        return 0, "raised_ground"
+    if any(w in text for w in ("souterrain", "untergeschoss", "keller", "tiefparterre")) or text in ("ug", "sou"):
+        return -1, "basement"
+    if "erdgeschoss" in text or text in ("eg", "parterre"):
+        return 0, "ground"
+    match = _FLOOR_NUM_RE.search(text)
+    if match:
+        level = int(match.group(0))
+        return level, "basement" if level < 0 else "ground" if level == 0 else "upper"
+    if "dach" in text or text == "dg":
+        return None, "top"
+    return None, None
+
+
 def normalize(raw: dict, now: Optional[datetime] = None) -> dict:
     """Build the compact listing record from one extract_expose.js result."""
     now = now or datetime.now(timezone.utc)
@@ -200,6 +229,9 @@ def normalize(raw: dict, now: Optional[datetime] = None) -> dict:
     end_date, _ = parse_de_date(expose.get("endRentalDate"), today)
     limited = bool(end_date or expose.get("maxRentalTime"))
 
+    floor_raw = _first(utag.get("obj_floor"), _label(labels, "Etage"))
+    floor_level, floor_kind = parse_floor(floor_raw)
+
     plus_until = None
     if contact.get("plusOnly"):
         start = _parse_iso(contact.get("plusWindowStart")) or _parse_iso(raw.get("onlineSince"))
@@ -231,7 +263,9 @@ def normalize(raw: dict, now: Optional[datetime] = None) -> dict:
         rooms=_first(parse_de_number(utag.get("obj_noRooms")), parse_de_number(_label(labels, "Zimmer"))),
         living_space=_first(parse_de_number(utag.get("obj_livingSpace")),
                             parse_de_number(_label(labels, "Wohnfläche ca.", "Wohnfläche"))),
-        floor=utag.get("obj_floor") or _label(labels, "Etage"),
+        floor=floor_raw,
+        floor_level=floor_level,
+        floor_kind=floor_kind,
         available_from=available.isoformat() if available else None,
         available_kind=available_kind,
         limited_until=end_date.isoformat() if end_date else None,

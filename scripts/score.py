@@ -17,6 +17,7 @@ from typing import Optional
 
 NEUTRAL = 0.5
 ROUTE_TOLERANCE, ESTIMATE_TOLERANCE = 1.15, 1.25
+TRANSFER_PENALTY = 0.25  # commute part, per transfer above the maximum
 SAFETY_VALUE = {"lower": 1.0, "average": 0.6, "higher": 0.2}
 DATASETS = Path(__file__).resolve().parent.parent / "datasets" / "safety"
 
@@ -92,6 +93,7 @@ def score(listing: dict, profile: dict) -> dict:
     # Commute
     has_commute = location.get("mode") in ("commute", "both")
     commute = listing.get("commute") or {}
+    max_transfers = (location.get("commute") or {}).get("max_transfers")
     if has_commute:
         limit = (location.get("commute") or {}).get("max_minutes") or 30
         minutes = commute.get("minutes")
@@ -99,7 +101,13 @@ def score(listing: dict, profile: dict) -> dict:
             parts["commute"] = (NEUTRAL, "commute unknown")
         else:
             label = f"{minutes} min ({'estimate' if commute.get('estimate') else commute.get('source')})"
-            parts["commute"] = (_linear(minutes, limit * 0.5, limit * 1.2), label)
+            value = _linear(minutes, limit * 0.5, limit * 1.2)
+            transfers = commute.get("transfers")
+            if transfers is not None:
+                label += f", {transfers} transfer{'s' if transfers != 1 else ''}"
+                if max_transfers is not None and transfers > max_transfers:
+                    value = max(0.0, value - TRANSFER_PENALTY * (transfers - max_transfers))
+            parts["commute"] = (value, label)
 
     # Area priorities, weighted by rank
     priorities = area_prefs.get("priorities") or []
@@ -142,7 +150,12 @@ def score(listing: dict, profile: dict) -> dict:
     tolerance = ESTIMATE_TOLERANCE if commute.get("estimate") else ROUTE_TOLERANCE
     over_limit = bool(has_commute and commute.get("minutes") is not None
                       and commute["minutes"] > (location.get("commute") or {}).get("max_minutes", 999) * tolerance)
+    # Real routes: more transfers than allowed drops the listing; estimates get one transfer of slack.
+    transfers = commute.get("transfers")
+    transfers_over = bool(has_commute and max_transfers is not None and transfers is not None
+                          and transfers > max_transfers + (1 if commute.get("estimate") else 0))
     return {
+        "transfers_over_limit": transfers_over,
         "base_score": round(total),
         "weights": weights,
         "parts": {k: {"value": round(v, 2), "why": why} for k, (v, why) in parts.items()},

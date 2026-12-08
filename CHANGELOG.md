@@ -20,6 +20,12 @@ All notable changes to this project are documented here. The format follows [Kee
   - pauses: 1–2 s while searching, 5–15 s between applications;
   - the Opus final check moved from search to `/immo-finder:apply` and runs only on the liked listings about to be sent, in parallel parts of 8;
   - the run time is estimated after picking and shown to the user; transfers appear on cards and in the report.
+- More precise criteria and a scam-risk indicator ([#3](https://github.com/angelgf22/immo-finder-claude/issues/3)):
+  - budget is asked as a free amount; `/immo-finder:setup budget` changes only the rent;
+  - `search.no_ground_floor` and `search.max_floor_without_elevator`, with a floor parser (EG, Hochparterre, Souterrain, "3 von 5", DG); unclear floors go to triage;
+  - `location.commute.max_transfers`: real routes with more transfers are dropped (estimates get one transfer of slack), fewer transfers score higher;
+  - `search.extra_wishes` (free text): triage rejects only a clearly contradicted **must**, the scorer weighs the rest;
+  - scam-risk indicator 🟢🟡🔴 per listing (`scripts/scam.py`): triage scam signals, rent per m² far below the city's usual (median of listings seen, from 15 samples), deposit above the legal maximum, few photos, hidden address, very short text; shown on cards and in the report.
 
 ## [0.1.0] — 2026-12-07
 

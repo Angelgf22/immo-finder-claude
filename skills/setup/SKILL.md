@@ -1,7 +1,7 @@
 ---
 name: setup
 description: Guided first-time setup for immo-finder. Asks about the household, the flat, location or commute, area priorities and application details, saves a local profile, has the user log in to ImmoScout24, and generates the landlord message in English and German. Run before /immo-finder:search.
-argument-hint: "[section to update, e.g. budget | location | applicant]"
+argument-hint: "[section to update: budget | features | location | priorities | applicant]"
 disable-model-invocation: true
 allowed-tools: AskUserQuestion, Read, Write, Bash(python *), Agent
 model: sonnet
@@ -32,7 +32,7 @@ Create the folders if they do not exist. Never write personal data anywhere else
 
 ## Existing profile
 
-If `profile.json` already exists, show the output of `summary` and ask whether to (a) update one section, (b) start over, or (c) only regenerate the landlord message. If the user passed an argument (e.g. `budget`), jump straight to that section, then save and validate (step 8, items 1–3) and regenerate the landlord message if the change affects it (household, applicant details).
+If `profile.json` already exists, show the output of `summary` and ask whether to (a) update one section, (b) start over, or (c) only regenerate the landlord message. If the user passed an argument, jump straight to that section (`budget` → step 3, `features` → step 4, `location` → step 5, `priorities` → step 6, `applicant` → step 7; `budget` is the quick way to change only the rent: ask for the new amount in chat and skip the other step-3 questions unless the user wants them), then save and validate (step 8, items 1–3) and regenerate the landlord message if the change affects it (household, applicant details).
 
 ## Steps
 
@@ -64,7 +64,7 @@ Second call:
 
 ### Step 3 of 8 — Budget and size
 
-1. Maximum **warm** rent (Warmmiete, incl. utilities): offer four round thresholds that fit typical rents in the user's city for their household size (e.g. Berlin, 2 adults: ≤ 900 € · ≤ 1,200 € · ≤ 1,500 € · ≤ 1,800 €; a smaller city will be lower, München higher). Other for any amount. Required — no Flexible here.
+1. Maximum **warm** rent (Warmmiete, incl. utilities): ask **in chat** for an exact amount in euros ("What is the most you want to pay per month, warm?"). Give one line of orientation for the user's city and household (e.g. "In Berlin, 2-room flats are usually 1,000–1,600 € warm"), then accept any number ("1350", "1.350 €", "about 1400" → 1400). Required — no Flexible here. Confirm the number back. Then one `AskUserQuestion` for the rest:
 2. Minimum rooms: 1 · 2 · 3 · Flexible
 3. Minimum living space: 35 m² · 50 m² · 70 m² · Flexible
 4. Maximum deposit (Kaution): Flexible · 2 months' rent · 3 months' rent (the legal maximum is 3 months' cold rent, so "Flexible" is usually right). Convert month choices to euros using the budget.
@@ -80,13 +80,16 @@ Second call:
 3. `AskUserQuestion`:
    - Elevator: Required · Preferred · Flexible
    - What must the rent include? (multiSelect) Heating · Hot water · Electricity · Internet — "none of these" is fine.
+   - Ground floor: Avoid ground floor and basement · Flexible → `search.no_ground_floor` (true / false). Explain in the option: "Erdgeschoss / Souterrain are filtered out; a raised ground floor (Hochparterre) is kept and shown."
+   - Stairs without an elevator: Up to the 2nd floor · Up to the 3rd floor · Up to the 4th floor · Flexible → `search.max_floor_without_elevator` (2 / 3 / 4 / null). Explain: "Old buildings often have no elevator; a 5th floor means carrying shopping, bikes and furniture up the stairs. With an elevator any floor is fine." Skip this question when Elevator is Required.
+4. Extra wishes: ask in chat for anything else that matters, in the user's own words (e.g. "bedroom facing the courtyard", "space for two bikes", "must allow cats"), or "nothing". Save up to 300 characters as `search.extra_wishes` (omit when nothing). Say that the triage only rejects a listing when a wish written as a **must** is clearly contradicted; other wishes just raise or lower the score.
 Defaults not asked: `exclude_swap_listings: true` (Tauschwohnung listings are always excluded), `min_photos: 3`. Mention both in one line.
 
 ### Step 5 of 8 — Location
 
 Ask how to define where to search within `location.city`: Specific districts · Commute time to work · Both.
 - **Districts:** ask the user to type the districts or neighbourhoods (Stadtbezirke / Stadtteile) they want. For Berlin, show the 12 Bezirke and say Ortsteile (e.g. Moabit, Prenzlauer Berg) are fine too; for other cities, you may list the main districts if you know them well, otherwise just ask. Use the names as written on ImmoScout24.
-- **Commute:** ask for the destination address (work, university…), maximum minutes door to door, and transport: Public transport · Bike · Walk · Car. The destination may be outside the city (e.g. living in Mainz, working in Frankfurt). Tell the user that, to compute commutes, this address is sent to OpenStreetMap's geocoder (Nominatim) and, for the best listings of each search, to the public-transport planner Transitous; suggest a nearby landmark or station instead of an exact address if they prefer.
+- **Commute:** ask for the destination address (work, university…), maximum minutes door to door, and transport: Public transport · Bike · Walk · Car. For public transport also ask the maximum number of transfers: None (direct) · 1 · 2 · Flexible → `location.commute.max_transfers` (0 / 1 / 2 / omit). The destination may be outside the city (e.g. living in Mainz, working in Frankfurt). Tell the user that, to compute commutes, this address is sent to OpenStreetMap's geocoder (Nominatim) and, for the best listings of each search, to the public-transport planner Transitous; suggest a nearby landmark or station instead of an exact address if they prefer.
 
 ### Step 6 of 8 — Area priorities
 
@@ -111,7 +114,7 @@ Then `AskUserQuestion`:
 
 ### Step 8 of 8 — Save, validate, log in
 
-1. Write `profile.json` (schema_version 1, same structure as `profile.example.json`). Add the `run` section with the defaults (10 listings per search, 5 applications per run, 15 per day) and tell the user in one line that these limits keep the plugin at human pace; they can lower them, and the validator caps them at 20 / 10 / 30.
+1. Write `profile.json` (schema_version 1, same structure as `profile.example.json`). Add the `run` section with the defaults (45 listings opened per search, 5 applications per run, 15 per day) and tell the user in one line that these limits keep the plugin at human pace; they can lower them, and the validator caps them at 60 / 10 / 30.
 2. Run `validate`. Fix every ERROR with the user. Show each WARNING in plain words and ask whether to keep or change the value (e.g. rent above ~40 % of income).
 3. Show `summary` and ask for a final OK.
 4. **ImmoScout24 login.** Open https://www.immobilienscout24.de in the chosen browser in a new tab. Ask the user to log in **themselves** (you never type passwords). Wait until they say they are done, then check the page shows a logged-in state (account menu instead of "Anmelden"). If a CAPTCHA or cookie banner appears, let the user handle it; when a consent banner needs a choice, prefer rejecting non-essential cookies.

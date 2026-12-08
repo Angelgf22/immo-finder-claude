@@ -10,10 +10,10 @@
 
 | Command | What happens |
 |---|---|
-| `/immo-finder:setup` | Guided questions: city (any German city), household, budget, dates, flat features, districts or commute time, area priorities and application details. Every preference has a "Flexible" option. Saves a local profile and has you log in to ImmoScout24 yourself. |
+| `/immo-finder:setup` | Guided questions: city (any German city), household, budget (any amount), dates, flat features (incl. no ground floor and a maximum floor without an elevator), free-text extra wishes, districts or commute time and transfers, area priorities and application details. Every preference has a "Flexible" option. Saves a local profile and has you log in to ImmoScout24 yourself. |
 | `/immo-finder:message` | Your landlord message, written by Claude Opus following German rental-application best practices. Edit it in English; the German version (the one that is sent) is regenerated from it. |
 | `/immo-finder:search` | Opens an ImmoScout24 search built from your profile (rent, rooms, size, features, districts or a radius around your commute destination), reads every result page, drops clear mismatches and Plus-only listings you cannot contact yet, opens only the most promising new listings, triages them with Claude Haiku, estimates commutes, checks area facts and real routes (with transfers) for the 30 finalists only, and ranks them (deterministic score + Claude Sonnet). Listings already seen are never shown twice. A run takes about 5–10 minutes. |
-| `/immo-finder:review` | Shortlisted flats as compact cards, four at a time: like, dislike (with an optional reason) or decide later. Plus-only listings you like wait until their 48-hour window ends. |
+| `/immo-finder:review` | Shortlisted flats as compact cards, four at a time, each with a scam-risk indicator (🟢🟡🔴 and the reasons): like, dislike (with an optional reason) or decide later. Plus-only listings you like wait until their 48-hour window ends. |
 | `/immo-finder:apply` | Fills the contact form for the flats you liked and sends **only after you confirm**. |
 
 ## How it works
