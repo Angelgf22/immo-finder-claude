@@ -23,10 +23,10 @@ Files and runner:
 3. Show the cards **in groups of up to 4**. For each group:
    - Print one compact card per listing, numbered, e.g.
 
-     **1 · 82/100 · Moabit (Mitte)** — 1,160 € warm · 2 rooms · 58 m² · from 01.04.2027 · 🚇 commute 24 min
+     **1 · 82/100 · Moabit (Mitte)** — 1,160 € warm · 2 rooms · 58 m² · from 01.04.2027 · 🚇 commute 24 min · 1 transfer
      Bright flat near the U-Bahn; ground floor. ✅ balcony, fitted kitchen ❌ no elevator · [open listing](url)
 
-     Mark estimates ("est.") for warm rent and commute when flagged. If `plus_only_opens` is set, add "🔒 Plus-only until <local time>: you can like it now; it can be contacted after that time."
+     Mark estimates ("est.") for warm rent and commute when flagged; show transfers when known. If `plus_only_opens` is set, add "🔒 Plus-only until <local time>: you can like it now; it can be contacted after that time."
    - Then one `AskUserQuestion` call with one question per listing in the group ("1 · Moabit, 1,160 €"), options: **Like** · **Dislike** · **Decide later**. The user may type a short dislike reason via "Other" (e.g. "too dark") — treat any free text as a dislike with that reason unless it clearly says like or later.
    - Record the group at once: `decide --set <id>=like --set <id>=dislike:<reason> --set <id>=later`.
 4. After the last group, run `feedback` and summarise in two lines: how many liked (and how many waiting for a Plus window), how many disliked, the most common dislike reasons. If one reason appears 3+ times (e.g. "too far"), suggest adjusting the profile with `/immo-finder:setup <section>`.

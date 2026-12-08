@@ -8,6 +8,9 @@ from typing import Optional
 from net import HttpError, get_json
 
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
+AREA_TIMEOUT_S = 15
+AREA_MAX_FAILURES = 2
+_area_failures = {"count": 0}
 OVERPASS_ENDPOINTS = (
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
@@ -64,7 +67,7 @@ def _overpass_query(lat: float, lon: float) -> str:
         around(400, '["amenity"~"^(bar|pub|restaurant|cafe|nightclub|biergarten)$"]'),
         around(1000, '["amenity"~"^(kindergarten|school)$"]'),
     ]
-    return f"[out:json][timeout:25];({''.join(parts)});out center tags;"
+    return f"[out:json][timeout:{AREA_TIMEOUT_S}];({''.join(parts)});out center tags;"
 
 
 def area_facts(lat: float, lon: float, cache_dir: Optional[Path]) -> dict:
@@ -74,7 +77,7 @@ def area_facts(lat: float, lon: float, cache_dir: Optional[Path]) -> dict:
     data, last_error = None, None
     for endpoint in OVERPASS_ENDPOINTS:  # public instances are often overloaded (502/504/429)
         try:
-            data = get_json(endpoint, data={"data": query}, cache_dir=cache_dir, timeout=60)
+            data = get_json(endpoint, data={"data": query}, cache_dir=cache_dir, timeout=AREA_TIMEOUT_S)
             break
         except HttpError as exc:
             last_error = exc
@@ -122,7 +125,13 @@ def area_facts(lat: float, lon: float, cache_dir: Optional[Path]) -> dict:
 
 
 def safe_area_facts(lat: float, lon: float, cache_dir: Optional[Path]) -> dict:
+    """Area facts, or {"error": ...}. After two failed listings in a row the rest of the run skips Overpass."""
+    if _area_failures["count"] >= AREA_MAX_FAILURES:
+        return {"error": "skipped: OpenStreetMap area service unavailable this run"}
     try:
-        return area_facts(lat, lon, cache_dir)
+        facts = area_facts(lat, lon, cache_dir)
     except HttpError as exc:
+        _area_failures["count"] += 1
         return {"error": str(exc)}
+    _area_failures["count"] = 0
+    return facts

@@ -13,6 +13,13 @@ All notable changes to this project are documented here. The format follows [Kee
   - up to 45 listings are opened per run (hard cap 60); triage runs in parallel parts of 15; the best 30 reach review;
   - Plus-only listings are set aside when the user has no MieterPlus and come back when their window ends;
   - `search_run.py stats` counts listings seen, opened, applied and waiting, shown at the start and end of a run.
+- Faster search ([#2](https://github.com/angelgf22/immo-finder-claude/issues/2)):
+  - the triage model (Haiku) estimates commute minutes and transfers for every listing; no API calls at that stage;
+  - `score_run.py finalists` drops listings whose estimate is clearly over the limit (+25 %) and keeps the best 30; only they get area data and a real route;
+  - commute routes come from Transitous only (VBB REST dropped), 5 s timeout, departure sent in UTC, transfers recorded; after two failures in a row the run keeps the estimates; Overpass time-out 15 s with the same rule;
+  - pauses: 1–2 s while searching, 5–15 s between applications;
+  - the Opus final check moved from search to `/immo-finder:apply` and runs only on the liked listings about to be sent, in parallel parts of 8;
+  - the run time is estimated after picking and shown to the user; transfers appear on cards and in the report.
 
 ## [0.1.0] — 2026-12-07
 

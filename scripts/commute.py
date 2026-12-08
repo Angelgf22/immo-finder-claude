@@ -1,11 +1,11 @@
 """Commute time from a listing to the user's destination.
 
-Public transport providers, tried in order:
-  1. VBB REST (Berlin and Brandenburg only)            https://v6.vbb.transport.rest
-  2. Transitous (all of Germany; MOTIS 2 API)          https://api.transitous.org
-     Only enabled when net.PROJECT_URL is set: its policy requires a contact in the User-Agent,
-     an open-source project and attribution (https://transitous.org/sources/).
-  3. Straight-line estimate (always available, labelled "estimate").
+Only the finalists of a run are checked here (the triage model estimates the rest):
+  1. Transitous (all of Germany, MOTIS 2 API, free for open-source non-commercial use)
+     https://api.transitous.org — needs a contact URL in the User-Agent (net.PROJECT_URL) and
+     attribution (https://transitous.org/sources/). Answers in well under a second; we wait at most 5 s.
+  2. Fallback: the triage model's estimate, else a straight-line estimate (labelled "estimate").
+After two failures in a row Transitous is skipped for the rest of the run, so an outage costs seconds, not minutes.
 Bike, walk and car always use the straight-line estimate.
 """
 from __future__ import annotations
@@ -18,10 +18,16 @@ import net
 from geo import haversine_m
 from net import HttpError, get_json
 
-BERLIN_BRANDENBURG_BOX = (51.3, 11.2, 53.6, 14.8)  # lat_min, lon_min, lat_max, lon_max
+TIMEOUT_S = 5
+MAX_FAILURES = 2
 DETOUR = 1.3
 SPEED_KMH = {"public_transport": 18, "bike": 15, "walk": 4.8, "car": 25}
 OVERHEAD_MIN = {"public_transport": 10, "bike": 2, "walk": 0, "car": 8}
+_failures = {"transitous": 0}
+
+
+def reset_failures() -> None:
+    _failures["transitous"] = 0
 
 
 def next_weekday_8am(today: Optional[date] = None) -> datetime:
@@ -32,43 +38,30 @@ def next_weekday_8am(today: Optional[date] = None) -> datetime:
     return datetime.combine(day, time(8, 0))
 
 
-def _in_box(lat: float, lon: float) -> bool:
-    lat_min, lon_min, lat_max, lon_max = BERLIN_BRANDENBURG_BOX
-    return lat_min <= lat <= lat_max and lon_min <= lon <= lon_max
+def _last_sunday(year: int, month: int) -> date:
+    day = date(year, month, 31)
+    return day - timedelta(days=(day.weekday() + 1) % 7)
 
 
-def _minutes_between(start: str, end: str) -> Optional[int]:
-    try:
-        a, b = datetime.fromisoformat(start), datetime.fromisoformat(end)
-    except (TypeError, ValueError):
-        return None
-    return round((b - a).total_seconds() / 60)
+def german_time_to_utc(local: datetime) -> datetime:
+    """Naive German local time -> naive UTC (CET +1, CEST +2 from the last Sunday of March to that of October)."""
+    summer = _last_sunday(local.year, 3) <= local.date() < _last_sunday(local.year, 10)
+    return local - timedelta(hours=2 if summer else 1)
 
 
-def vbb_minutes(origin, dest, departure: datetime, cache_dir) -> Optional[int]:
-    data = get_json("https://v6.vbb.transport.rest/journeys", {
-        "from.latitude": origin[0], "from.longitude": origin[1], "from.address": "Start",
-        "to.latitude": dest[0], "to.longitude": dest[1], "to.address": "Destination",
-        "departure": departure.strftime("%Y-%m-%dT%H:%M"), "results": 3, "pretty": "false",
-    }, cache_dir=cache_dir, timeout=60)  # the public instance can take ~20 s
-    best = None
-    for journey in (data or {}).get("journeys", []):
-        legs = journey.get("legs") or []
-        if legs:
-            minutes = _minutes_between(legs[0].get("departure") or legs[0].get("plannedDeparture"),
-                                       legs[-1].get("arrival") or legs[-1].get("plannedArrival"))
-            if minutes is not None and (best is None or minutes < best):
-                best = minutes
-    return best
-
-
-def transitous_minutes(origin, dest, departure: datetime, cache_dir) -> Optional[int]:
+def transitous_route(origin, dest, departure: datetime, cache_dir) -> Optional[dict]:
+    """Fastest itinerary: {"minutes", "transfers"} or None."""
     data = get_json("https://api.transitous.org/api/v1/plan", {
         "fromPlace": f"{origin[0]},{origin[1]}", "toPlace": f"{dest[0]},{dest[1]}",
-        "time": departure.strftime("%Y-%m-%dT%H:%M:%S"), "arriveBy": "false",
-    }, cache_dir=cache_dir)
-    durations = [it.get("duration") for it in (data or {}).get("itineraries", []) if it.get("duration")]
-    return round(min(durations) / 60) if durations else None
+        "time": german_time_to_utc(departure).strftime("%Y-%m-%dT%H:%M:%SZ"),  # the API wants UTC
+    }, cache_dir=cache_dir, timeout=TIMEOUT_S)
+    best = None
+    for it in (data or {}).get("itineraries", []):
+        if it.get("duration") and (best is None or it["duration"] < best["duration"]):
+            best = it
+    if best is None:
+        return None
+    return {"minutes": round(best["duration"] / 60), "transfers": best.get("transfers")}
 
 
 def estimate_minutes(origin, dest, transport: str) -> int:
@@ -77,27 +70,28 @@ def estimate_minutes(origin, dest, transport: str) -> int:
 
 
 def commute(origin: tuple, dest: tuple, transport: str, cache_dir: Optional[Path] = None,
-            departure: Optional[datetime] = None) -> dict:
-    departure = departure or next_weekday_8am()
-    if transport == "public_transport":
-        providers = []
-        if _in_box(*origin) and _in_box(*dest):
-            providers.append(("VBB", vbb_minutes))
-        if net.PROJECT_URL:
-            providers.append(("Transitous", transitous_minutes))
-        errors = []
-        for name, fn in providers:
-            try:
-                minutes = fn(origin, dest, departure, cache_dir)
-            except HttpError as exc:
-                errors.append(str(exc))
-                continue
-            if minutes is not None:
-                return {"minutes": minutes, "source": name, "estimate": False}
-        result = {"minutes": estimate_minutes(origin, dest, transport), "source": "straight-line estimate",
-                  "estimate": True}
+            departure: Optional[datetime] = None, fallback: Optional[dict] = None) -> dict:
+    """`fallback` = an earlier estimate (e.g. from triage) used when Transitous cannot answer."""
+    def estimate(errors=None):
+        if fallback and fallback.get("minutes") is not None:
+            result = dict(fallback, estimate=True)
+        else:
+            result = {"minutes": estimate_minutes(origin, dest, transport), "source": "straight-line estimate",
+                      "estimate": True}
         if errors:
             result["errors"] = errors
         return result
-    return {"minutes": estimate_minutes(origin, dest, transport), "source": "straight-line estimate",
-            "estimate": True}
+
+    if transport != "public_transport":
+        return estimate()
+    if not net.PROJECT_URL or _failures["transitous"] >= MAX_FAILURES:
+        return estimate()
+    try:
+        route = transitous_route(origin, dest, departure or next_weekday_8am(), cache_dir)
+    except (HttpError, OSError, ValueError) as exc:
+        _failures["transitous"] += 1
+        return estimate([str(exc)[:120]])
+    _failures["transitous"] = 0
+    if route is None:
+        return estimate(["no route found"])
+    return {"minutes": route["minutes"], "transfers": route["transfers"], "source": "Transitous", "estimate": False}

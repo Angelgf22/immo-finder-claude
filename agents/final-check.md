@@ -1,6 +1,6 @@
 ---
 name: final-check
-description: Final quality check of the immo-finder shortlist before the user reviews it. Verifies that every claim in the summaries and every landlord-message hook is supported by the listing data, and that the German is correct and natural. Used by /immo-finder:search on at most 8 listings per run.
+description: Final quality check of the flats the user liked, right before immo-finder sends the applications. Verifies that every claim in the summaries and every landlord-message hook is supported by the listing data, and that the German is correct and natural. Used by /immo-finder:apply on at most 8 listings per call.
 tools: Read, Write
 model: opus
 effort: high

@@ -5,7 +5,7 @@
     python search_run.py pick         --store S --profile P [--center LAT,LON --radius KM]
     python search_run.py ingest       --store S --profile P --raw raw.json --batch-out batch.json [--results results.json]
     python search_run.py apply-triage --store S --batch batch.json --triage t1.json [--triage t2.json …]
-    python search_run.py pause        [--min 15] [--max 45]
+    python search_run.py pause        [--min 1] [--max 2]
     python search_run.py summary      --store S [--since ISO-TIMESTAMP]
     python search_run.py stats        --store S
 
@@ -38,7 +38,7 @@ TRIAGE_VERDICTS = {"pass", "reject", "unsure"}
 TRIAGE_CHUNK = 15  # listings per triage agent call
 # Fields the triage model needs; everything else stays out of its prompt to save tokens.
 TRIAGE_FIELDS = (
-    "id", "title", "district", "neighbourhood", "cold_rent", "warm_rent", "warm_rent_estimated",
+    "id", "title", "address", "postcode", "district", "neighbourhood", "cold_rent", "warm_rent", "warm_rent_estimated",
     "heating_included", "deposit", "rooms", "living_space", "available_from", "available_kind",
     "limited", "fitted_kitchen", "balcony", "elevator", "pets", "wbs_required", "photo_count",
     "private_offer", "description_excerpt",
@@ -126,8 +126,14 @@ def cmd_pick(args) -> int:
     limit = max_listings(profile)
     store.save()
     waiting = len(store.by_status("plus_only")) - sum(1 for e in eligible if e.get("status") == "plus_only")
-    return _out({"eligible": len(eligible), "to_open": [e["id"] for e in eligible[:limit]],
+    to_open = [e["id"] for e in eligible[:limit]]
+    return _out({"eligible": len(eligible), "to_open": to_open, "estimated_minutes": estimated_minutes(len(to_open)),
                  "left_for_next_run": max(0, len(eligible) - limit), "plus_only_waiting": waiting})
+
+
+def estimated_minutes(to_open: int) -> int:
+    """Rough run time after picking: ~7 s per listing opened, plus triage, route/area checks and scoring."""
+    return round(to_open * 7 / 60 + (5 if to_open else 0))
 
 
 def stats(store: Store, now: Optional[datetime] = None) -> dict:
@@ -153,11 +159,13 @@ def cmd_stats(args) -> int:
 
 
 def triage_profile(profile: dict) -> dict:
-    return {
-        "city": (profile.get("location") or {}).get("city"),
-        "household": profile.get("household"),
-        "search": profile.get("search"),
-    }
+    loc = profile.get("location") or {}
+    cfg = loc.get("commute") or {}
+    commute = None
+    if loc.get("mode") in ("commute", "both") and cfg.get("destination"):
+        commute = {k: cfg.get(k) for k in ("destination", "transport", "max_minutes")}
+    return {"city": loc.get("city"), "household": profile.get("household"), "search": profile.get("search"),
+            "commute": commute}
 
 
 def cmd_ingest(args) -> int:
@@ -197,7 +205,7 @@ def cmd_ingest(args) -> int:
         else:
             store.set_status(entry["id"], "filtered", None)
             counts["to_triage"] += 1
-            compact = {k: record.get(k) for k in TRIAGE_FIELDS}
+            compact = {k: entry.get(k) for k in TRIAGE_FIELDS}
             compact["unknowns"] = result["unknowns"]
             compact["flags"] = result["flags"]
             batch.append(compact)
@@ -237,7 +245,14 @@ def validate_triage(batch_ids: list[str], output) -> tuple[dict, list[str]]:
         if verdict == "reject" and not reasons:
             problems.append(f"{item['id']}: reject without reason")
             verdict = "unsure"
+        commute = None
+        minutes, transfers = item.get("commute_minutes"), item.get("commute_transfers")
+        if isinstance(minutes, (int, float)) and not isinstance(minutes, bool) and 1 <= minutes <= 300:
+            commute = {"minutes": round(minutes), "source": "AI estimate", "estimate": True}
+            if isinstance(transfers, int) and not isinstance(transfers, bool) and 0 <= transfers <= 8:
+                commute["transfers"] = transfers
         verdicts[str(item["id"])] = {
+            "commute_estimate": commute,
             "verdict": verdict,
             "reasons": [str(r)[:200] for r in reasons][:5],
             "scam_signals": [str(s)[:200] for s in item.get("scam_signals") or []][:5],
@@ -269,6 +284,8 @@ def cmd_apply_triage(args) -> int:
         if entry is None:
             continue
         entry["triage"] = v
+        if v.get("commute_estimate") and not (entry.get("commute") and not entry["commute"].get("estimate")):
+            entry["commute"] = v["commute_estimate"]  # a real route (Transitous) is never overwritten
         if v["scam_signals"] and v["verdict"] == "pass":
             v["verdict"] = "unsure"  # never pass a listing with scam signals without a second look
         store.set_status(lid, status_for[v["verdict"]], "; ".join(v["reasons"]) or None)
@@ -310,7 +327,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("stats"); p.add_argument("--store", required=True)
     p = sub.add_parser("ingest"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--raw", required=True); p.add_argument("--batch-out", required=True); p.add_argument("--results")
     p = sub.add_parser("apply-triage"); p.add_argument("--store", required=True); p.add_argument("--batch", required=True); p.add_argument("--triage", required=True, action="append")
-    p = sub.add_parser("pause"); p.add_argument("--min", type=float, default=15); p.add_argument("--max", type=float, default=45)
+    p = sub.add_parser("pause"); p.add_argument("--min", type=float, default=1); p.add_argument("--max", type=float, default=2)
     p = sub.add_parser("summary"); p.add_argument("--store", required=True); p.add_argument("--since")
     args = parser.parse_args(argv)
     return {"results": cmd_results, "pick": cmd_pick, "stats": cmd_stats, "ingest": cmd_ingest, "apply-triage": cmd_apply_triage,

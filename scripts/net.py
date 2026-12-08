@@ -1,4 +1,4 @@
-"""Small HTTP helper for the free public APIs used by immo-finder (Nominatim, Overpass, VBB, Transitous).
+"""Small HTTP helper for the free public APIs used by immo-finder (Nominatim, Overpass, Transitous).
 
 - JSON only, standard library only.
 - Every response is cached on disk (keyed by URL + body), so repeated runs cost nothing.
@@ -20,15 +20,14 @@ from typing import Optional
 VERSION = "0.1.0"
 # Set to the public repository URL once the project is published. Transitous requires a contact
 # (website or e-mail) in the User-Agent, so the Transitous provider stays disabled while this is empty.
-PROJECT_URL = ""
+PROJECT_URL = "https://github.com/angelgf22/immo-finder-claude"  # contact for API operators (Transitous policy)
 USER_AGENT = f"immo-finder/{VERSION} (Claude Code plugin{'; ' + PROJECT_URL if PROJECT_URL else ''})"
 
 MIN_INTERVAL = {  # seconds between requests to the same host
     "nominatim.openstreetmap.org": 1.1,  # policy: max 1 request/second
-    "overpass-api.de": 2.0,
-    "overpass.kumi.systems": 2.0,
-    "v6.vbb.transport.rest": 1.0,  # limit 100/min
-    "api.transitous.org": 2.0,
+    "overpass-api.de": 1.0,
+    "overpass.kumi.systems": 1.0,
+    "api.transitous.org": 1.0,  # finalists only (≤ 30 per run); policy: keep well under 720 plans a day
 }
 _last_call: dict = {}
 

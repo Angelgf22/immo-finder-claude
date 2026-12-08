@@ -55,6 +55,7 @@ def card(entry: dict) -> dict:
     data.update(
         score=score.get("final", score.get("base_score")),
         commute_min=commute.get("minutes"), commute_estimate=commute.get("estimate"),
+        commute_transfers=commute.get("transfers"),
         summary=review.get("summary"), pros=review.get("pros") or [], cons=review.get("cons") or [],
     )
     return data
