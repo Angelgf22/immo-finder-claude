@@ -26,6 +26,11 @@ All notable changes to this project are documented here. The format follows [Kee
   - `location.commute.max_transfers`: real routes with more transfers are dropped (estimates get one transfer of slack), fewer transfers score higher;
   - `search.extra_wishes` (free text): triage rejects only a clearly contradicted **must**, the scorer weighs the rest;
   - scam-risk indicator 🟢🟡🔴 per listing (`scripts/scam.py`): triage scam signals, rent per m² far below the city's usual (median of listings seen, from 15 samples), deposit above the legal maximum, few photos, hidden address, very short text; shown on cards and in the report.
+- Fast flow: like now, apply in one batch afterwards ([#4](https://github.com/angelgf22/immo-finder-claude/issues/4)):
+  - review cards show the German greeting and opening line (with an English mirror) that will be added to the approved template; a Like records consent to exactly that text;
+  - `/immo-finder:apply` sends all liked flats in one batch without per-listing confirmation; flats whose text changed after the Like (e.g. fixed by the final check) are listed in `needs_new_ok` and asked again;
+  - one question per batch: whether the plugin may tick the privacy-notice checkbox; CAPTCHAs stay with the user; rent or date changes outside the profile skip the flat;
+  - defaults: 30 applications per run and per day (hard cap 30).
 
 ## [0.1.0] — 2026-12-07
 

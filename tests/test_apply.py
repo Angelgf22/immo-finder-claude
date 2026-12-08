@@ -169,6 +169,28 @@ class ApplyRun(unittest.TestCase):
                              "--messages", str(self.messages), "--out", str(tmp / "final.json"))
         self.assertEqual(again["to_check"], 0)  # checked listings are not checked twice
 
+    def test_like_is_consent_until_the_text_changes(self):
+        import review_run
+        store = Store(self.store_path)
+        for lid in ("a", "b"):
+            store.set_status(lid, "ready_for_review", force=True)
+        store.save()
+        with redirect_stdout(io.StringIO()):
+            review_run.main(["decide", "--store", str(self.store_path), "--profile", str(self.profile_path),
+                             "--set", "a=like", "--set", "b=like"])
+        self.assertEqual(self.queue()["needs_new_ok"], [])
+        tmp = Path(self.tmp.name)
+        check = tmp / "check.json"
+        check.write_text(json.dumps({"results": [
+            {"id": "b", "ok": True, "fixes": {"listing_hook_de": "die Lage gefällt uns."}}]}), encoding="utf-8")
+        self.run_cmd("apply-check", "--store", str(self.store_path), "--check", str(check))
+        out = self.queue()
+        self.assertEqual(out["ready"], ["b", "a"])
+        self.assertEqual(out["needs_new_ok"], ["b"])  # corrected after the like: ask again
+
+    def test_default_caps(self):
+        self.assertEqual(apply_run.caps({}), (30, 30))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -87,6 +87,18 @@ class Review(unittest.TestCase):
         result = self.run_cmd("feedback", "--store", str(self.store_path))
         self.assertEqual(result["dislike_reasons"], {"too far": 2})
 
+    def test_like_records_consent_to_the_shown_text(self):
+        store = Store(self.store_path)
+        store.get("a")["review"].update(greeting_de="Sehr geehrte Frau Beispiel,", listing_hook_de="der Balkon gefällt uns.",
+                                        listing_hook_en="we like the balcony.")
+        store.save()
+        card = next(c for c in self.run_cmd("pending", *self.common())["cards"] if c["id"] == "a")
+        self.assertEqual(card["listing_hook_de"], "der Balkon gefällt uns.")
+        self.assertEqual(card["listing_hook_en"], "we like the balcony.")
+        self.run_cmd("decide", *self.common(), "--set", "a=like")
+        consent = Store(self.store_path).get("a")["feedback"]["consent"]
+        self.assertEqual(consent, {"greeting_de": "Sehr geehrte Frau Beispiel,", "listing_hook_de": "der Balkon gefällt uns."})
+
 
 if __name__ == "__main__":
     unittest.main()

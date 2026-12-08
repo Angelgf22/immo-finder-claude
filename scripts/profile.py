@@ -76,7 +76,7 @@ BERLIN_DISTRICTS = {
 RENT_TO_INCOME_WARNING = 0.40
 MANY_PRIORITIES = 3
 MAX_WISHES_CHARS = 300
-RUN_LIMITS = {"max_listings_per_run": 60, "max_applications_per_run": 10, "max_applications_per_day": 30}
+RUN_LIMITS = {"max_listings_per_run": 60, "max_applications_per_run": 30, "max_applications_per_day": 30}
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PHONE_RE = re.compile(r"^\+?[0-9 ()/-]{6,20}$")

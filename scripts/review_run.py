@@ -37,6 +37,9 @@ def _out(obj) -> int:
     return 0
 
 
+CONSENT_FIELDS = ("greeting_de", "listing_hook_de")
+
+
 def _plus_window_open(entry: dict, profile: dict, now: datetime) -> Optional[str]:
     """Return the opening time if the user cannot contact this listing yet."""
     until = entry.get("plus_only_until")
@@ -58,6 +61,9 @@ def card(entry: dict) -> dict:
         commute_transfers=commute.get("transfers"),
         scam_risk=entry.get("scam_risk"),
         summary=review.get("summary"), pros=review.get("pros") or [], cons=review.get("cons") or [],
+        # The listing-specific part of the message: what a Like agrees to send (with the approved template).
+        greeting_de=review.get("greeting_de"), listing_hook_de=review.get("listing_hook_de"),
+        listing_hook_en=review.get("listing_hook_en"),
     )
     return data
 
@@ -111,7 +117,10 @@ def cmd_decide(args) -> int:
             store.set_status(lid, "disliked", reason, force=True)
             results["disliked"] += 1
             continue
-        entry["feedback"] = {"decision": "like", "at": now.isoformat(timespec="seconds")}
+        review = entry.get("review") or {}
+        # A like is the user's consent to send the approved template with exactly this greeting and line.
+        entry["feedback"] = {"decision": "like", "at": now.isoformat(timespec="seconds"),
+                             "consent": {k: review.get(k) for k in CONSENT_FIELDS}}
         opens = _plus_window_open(entry, profile, now)
         if opens:
             store.set_status(lid, "waiting_exclusive", f"Plus-only until {opens}", force=True)

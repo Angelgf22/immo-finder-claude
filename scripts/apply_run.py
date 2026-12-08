@@ -22,13 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from compose_message import check, compose  # noqa: E402
 from listing import normalize  # noqa: E402
-from review_run import _plus_window_open  # noqa: E402
+from review_run import CONSENT_FIELDS, _plus_window_open  # noqa: E402
 from score_run import REVIEW_FIELDS, _clean_review, _compact  # noqa: E402
 from store import Store  # noqa: E402
 
-DEFAULT_PER_RUN, HARD_PER_RUN = 5, 10
+DEFAULT_PER_RUN, HARD_PER_RUN = 30, 30  # liked flats are sent in one batch
 CHECK_CHUNK = 8  # listings per final-check (Opus) call
-DEFAULT_PER_DAY, HARD_PER_DAY = 15, 30
+DEFAULT_PER_DAY, HARD_PER_DAY = 30, 30
 SALUTATION = {"mr": "Herr", "ms": "Frau"}
 EMPLOYMENT = {  # German wording; the skill picks the closest option the form offers
     "permanent": "Angestellt (unbefristet)", "probation": "Angestellt (Probezeit)",
@@ -170,13 +170,16 @@ def cmd_queue(args) -> int:
         if (entry.get("check") or {}).get("ok") is False:
             problems.append("final check: " + "; ".join(entry["check"].get("issues") or ["flagged"]))
         values, missing = form_values(profile, entry.get("form_fields") or {})
-        item = {"id": entry["id"], "url": entry.get("url"), "title": entry.get("title"),
+        consent = (entry.get("feedback") or {}).get("consent")
+        changed = consent is None or any(consent.get(k) != review.get(k) for k in CONSENT_FIELDS)
+        item = {"text_changed_since_like": changed,"id": entry["id"], "url": entry.get("url"), "title": entry.get("title"),
                 "place": " / ".join(x for x in (entry.get("neighbourhood"), entry.get("district")) if x),
                 "warm_rent": entry.get("warm_rent"), "message_de": message_de, "message_en": message_en,
                 "form_values": values, "missing_mandatory": missing, "problems": problems}
         (blocked if problems or missing else plan).append(item)
     Path(args.out).write_text(json.dumps({"listings": plan}, ensure_ascii=False, indent=1), encoding="utf-8")
     return _out({"ready": [p["id"] for p in plan],
+                 "needs_new_ok": [p["id"] for p in plan if p["text_changed_since_like"]],
                  "blocked": [{"id": b["id"], "problems": b["problems"], "missing_mandatory": b["missing_mandatory"]}
                              for b in blocked],
                  "liked_waiting": max(0, len(liked) - limit), "cap_per_run": per_run,
