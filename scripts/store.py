@@ -62,7 +62,8 @@ class Store:
         if existing:
             keep = {k: existing[k] for k in ("status", "history", "first_seen", "triage", "filter") if k in existing}
             # Coordinates only appear on result pages; an expose record must not erase them.
-            keep.update({k: existing[k] for k in ("lat", "lon") if record.get(k) is None and existing.get(k) is not None})
+            keep.update({k: existing[k] for k in ("lat", "lon", "address", "prerank")
+                         if record.get(k) is None and existing.get(k) is not None})
             existing.clear()
             existing.update(record, **keep)
             return existing

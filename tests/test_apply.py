@@ -145,6 +145,30 @@ class ApplyRun(unittest.TestCase):
         self.assertEqual(self.run_cmd("mark", "--store", str(self.store_path), "--id", "b",
                                       "--result", "failed", "--reason", "form error")["status"], "apply_failed")
 
+    def test_final_check_only_for_selected_and_flags_block(self):
+        tmp = Path(self.tmp.name)
+        out = self.run_cmd("check-batch", "--store", str(self.store_path), "--profile", str(self.profile_path),
+                           "--messages", str(self.messages), "--out", str(tmp / "final.json"))
+        self.assertEqual(out["to_check"], 2)  # per-run cap 2: only "b" and "a"
+        part = json.loads(Path(out["parts"][0]).read_text(encoding="utf-8"))
+        self.assertEqual([l["id"] for l in part["listings"]], ["b", "a"])
+        check = tmp / "check.json"
+        check.write_text(json.dumps({"results": [
+            {"id": "b", "ok": True, "issues": [], "fixes": {"listing_hook_de": "die Lage gefällt uns.", "warm_rent": 1}},
+            {"id": "a", "ok": False, "issues": ["hook claims a balcony the ad does not mention"]}]}), encoding="utf-8")
+        res = self.run_cmd("apply-check", "--store", str(self.store_path), "--check", str(check))
+        self.assertEqual(res["counts"], {"ok": 0, "fixed": 1, "flagged": 1})
+        store = Store(self.store_path)
+        self.assertEqual(store.get("b")["review"]["listing_hook_de"], "die Lage gefällt uns.")
+        self.assertNotIn("warm_rent", store.get("b")["review"])  # only review fields can be fixed
+        self.assertEqual(store.get("a")["status"], "liked")
+        queue = self.queue()
+        self.assertEqual(queue["ready"], ["b"])
+        self.assertTrue(queue["blocked"][0]["problems"][0].startswith("final check:"))
+        again = self.run_cmd("check-batch", "--store", str(self.store_path), "--profile", str(self.profile_path),
+                             "--messages", str(self.messages), "--out", str(tmp / "final.json"))
+        self.assertEqual(again["to_check"], 0)  # checked listings are not checked twice
+
 
 if __name__ == "__main__":
     unittest.main()

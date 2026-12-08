@@ -86,7 +86,7 @@ Defaults not asked: `exclude_swap_listings: true` (Tauschwohnung listings are al
 
 Ask how to define where to search within `location.city`: Specific districts · Commute time to work · Both.
 - **Districts:** ask the user to type the districts or neighbourhoods (Stadtbezirke / Stadtteile) they want. For Berlin, show the 12 Bezirke and say Ortsteile (e.g. Moabit, Prenzlauer Berg) are fine too; for other cities, you may list the main districts if you know them well, otherwise just ask. Use the names as written on ImmoScout24.
-- **Commute:** ask for the destination address (work, university…), maximum minutes door to door, and transport: Public transport · Bike · Walk · Car. The destination may be outside the city (e.g. living in Mainz, working in Frankfurt). Tell the user that, to compute commutes, this address is sent to OpenStreetMap's geocoder (Nominatim) and to a public-transport planner (VBB, or Transitous when enabled); suggest a nearby landmark or station instead of an exact address if they prefer.
+- **Commute:** ask for the destination address (work, university…), maximum minutes door to door, and transport: Public transport · Bike · Walk · Car. The destination may be outside the city (e.g. living in Mainz, working in Frankfurt). Tell the user that, to compute commutes, this address is sent to OpenStreetMap's geocoder (Nominatim) and, for the best listings of each search, to the public-transport planner Transitous; suggest a nearby landmark or station instead of an exact address if they prefer.
 
 ### Step 6 of 8 — Area priorities
 

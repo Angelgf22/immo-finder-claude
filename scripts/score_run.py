@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Phase 3 of /immo-finder:search: area data, scoring, shortlist and report.
 
-    python score_run.py enrich       --store S --profile P --cache DIR
-    python score_run.py score        --store S --profile P --template-de T --batch-out scorer_batch.json
+    python score_run.py finalists    --store S --profile P --out finalists.json
+    python score_run.py enrich       --store S --profile P --cache DIR [--only finalists.json]
+    python score_run.py score        --store S --profile P --template-de T --batch-out scorer_batch.json [--only finalists.json]
     python score_run.py apply-scores --store S --batch scorer_batch.json --scores scores.json --final-out final_batch.json
     python score_run.py apply-check  --store S --batch final_batch.json --check check.json
     python score_run.py report       --store S --out report.md [--since ISO]
@@ -16,17 +17,19 @@ import json
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from commute import commute  # noqa: E402
-from geo import geocode, locate_listing, safe_area_facts  # noqa: E402
+from commute import commute, reset_failures  # noqa: E402
+from geo import _area_failures, geocode, locate_listing, safe_area_facts  # noqa: E402
 from net import HttpError  # noqa: E402
 from score import score  # noqa: E402
 from store import Store  # noqa: E402
 
 CANDIDATES = ("triaged", "unsure")
 MAX_SCORED_PER_RUN = 30  # the best 30 of a run reach review
+FINALISTS = 30           # only these get area data and a real route (slow public APIs)
 SHORTLIST_SIZE = 8  # Opus double-checks at most this many (the top ones) per run
 REVIEW_FIELDS = ("summary", "pros", "cons", "greeting_de", "greeting_en", "listing_hook_de", "listing_hook_en")
 LISTING_FIELDS = (
@@ -54,6 +57,32 @@ def _compact(entry: dict) -> dict:
     return data
 
 
+def _only(args) -> Optional[set]:
+    if not getattr(args, "only", None):
+        return None
+    return {str(i) for i in _load(args.only).get("ids", [])}
+
+
+def cmd_finalists(args) -> int:
+    """Rank all candidates with the triage commute estimate (no API calls) and keep the best FINALISTS."""
+    store, profile = Store(args.store), _load(args.profile)
+    rejected, ranked = [], []
+    for entry in store.by_status(*CANDIDATES):
+        result = score(entry, profile)
+        if result["commute_over_limit"]:
+            entry["score"] = result
+            store.set_status(entry["id"], "rejected", f"commute ~{entry['commute']['minutes']} min over limit (estimate)")
+            rejected.append(entry["id"])
+        else:
+            ranked.append((result["base_score"], entry["id"]))
+    ranked.sort(reverse=True)
+    ids = [lid for _, lid in ranked[:FINALISTS]]
+    store.save()
+    Path(args.out).write_text(json.dumps({"ids": ids}, indent=1), encoding="utf-8")
+    return _out({"finalists": len(ids), "rejected_commute_estimate": rejected,
+                 "not_finalists": max(0, len(ranked) - len(ids))})
+
+
 def cmd_enrich(args) -> int:
     store, profile, cache = Store(args.store), _load(args.profile), Path(args.cache)
     loc = profile.get("location") or {}
@@ -66,9 +95,14 @@ def cmd_enrich(args) -> int:
             problems.append(f"destination geocoding failed: {exc}")
         if destination is None:
             problems.append("commute destination not found; commute will be skipped")
-    done = 0
+    done, only = 0, _only(args)
+    reset_failures()
+    _area_failures["count"] = 0
     for entry in store.by_status(*CANDIDATES):
-        if entry.get("area") and (entry.get("commute") or not destination):
+        if only is not None and entry["id"] not in only:
+            continue
+        has_route = (entry.get("commute") or {}).get("estimate") is False
+        if entry.get("area") and (has_route or not destination):
             continue
         try:
             point = locate_listing(entry, cache / "geo")
@@ -81,8 +115,10 @@ def cmd_enrich(args) -> int:
         entry["geo"] = point
         entry["area"] = safe_area_facts(point["lat"], point["lon"], cache / "area")
         if destination:
+            earlier = entry.get("commute") if (entry.get("commute") or {}).get("estimate") else None
             entry["commute"] = commute((point["lat"], point["lon"]), destination,
-                                       commute_cfg.get("transport", "public_transport"), cache / "commute")
+                                       commute_cfg.get("transport", "public_transport"), cache / "commute",
+                                       fallback=earlier)
         done += 1
         store.save()  # save as we go: API calls are slow
     return _out({"enriched": done, "problems": problems})
@@ -91,12 +127,15 @@ def cmd_enrich(args) -> int:
 def cmd_score(args) -> int:
     store, profile = Store(args.store), _load(args.profile)
     template = Path(args.template_de).read_text(encoding="utf-8") if args.template_de else ""
-    rejected, scored = [], []
+    rejected, scored, only = [], [], _only(args)
     for entry in store.by_status(*CANDIDATES):
+        if only is not None and entry["id"] not in only:
+            continue
         result = score(entry, profile)
         entry["score"] = result
         if result["commute_over_limit"]:
-            store.set_status(entry["id"], "rejected", f"commute {entry['commute']['minutes']} min over limit")
+            store.set_status(entry["id"], "rejected", f"commute {entry['commute']['minutes']} min over limit"
+                             + (" (estimate)" if entry["commute"].get("estimate") else ""))
             rejected.append(entry["id"])
         else:
             scored.append(entry)
@@ -193,7 +232,11 @@ def _row(e: dict) -> str:
     place = " / ".join(x for x in (e.get("neighbourhood"), e.get("district")) if x) or "?"
     warm = fmt(e.get("warm_rent"), " €") + (" (est.)" if e.get("warm_rent_estimated") else "")
     commute = e.get("commute") or {}
-    commute_txt = f"{commute['minutes']} min" + (" (est.)" if commute.get("estimate") else "") if commute.get("minutes") else "–"
+    commute_txt = "–"
+    if commute.get("minutes"):
+        commute_txt = f"{commute['minutes']} min" + (" (est.)" if commute.get("estimate") else "")
+        if commute.get("transfers") is not None:
+            commute_txt += f" · {commute['transfers']} transfer{'s' if commute['transfers'] != 1 else ''}"
     score = (e.get("score") or {}).get("final", (e.get("score") or {}).get("base_score", "?"))
     summary = ((e.get("review") or {}).get("summary") or "").replace("|", "/")
     return (f"| {score} | {place} | {warm} | {fmt(e.get('rooms'))} | {fmt(e.get('living_space'), ' m²')} | "
@@ -218,8 +261,8 @@ def cmd_report(args) -> int:
                   *[f"- {e['id']}: {'; '.join(e['check']['issues'])}" for e in flagged]]
     if reasons:
         lines += ["", "## Rejected this run", "", *[f"- {n} × {r}" for r, n in reasons.most_common()]]
-    lines += ["", "_Area facts: © OpenStreetMap contributors. Commute: VBB / Transitous when available, "
-              "otherwise a straight-line estimate. Scores are estimates; judge the flat at the viewing._"]
+    lines += ["", "_Area facts: © OpenStreetMap contributors. Commute: [Transitous](https://transitous.org/sources/) "
+              "for the finalists, otherwise an estimate (marked est.). Scores are estimates; judge the flat at the viewing._"]
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return _out({"report": str(args.out), "ready": len(ready), "flagged": len(flagged), "rejected": dict(reasons)})
@@ -228,13 +271,14 @@ def cmd_report(args) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("enrich"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--cache", required=True)
-    p = sub.add_parser("score"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--template-de"); p.add_argument("--batch-out", required=True)
+    p = sub.add_parser("finalists"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--out", required=True)
+    p = sub.add_parser("enrich"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--cache", required=True); p.add_argument("--only")
+    p = sub.add_parser("score"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--template-de"); p.add_argument("--batch-out", required=True); p.add_argument("--only")
     p = sub.add_parser("apply-scores"); p.add_argument("--store", required=True); p.add_argument("--batch", required=True); p.add_argument("--scores", required=True); p.add_argument("--final-out", required=True)
     p = sub.add_parser("apply-check"); p.add_argument("--store", required=True); p.add_argument("--batch", required=True); p.add_argument("--check", required=True)
     p = sub.add_parser("report"); p.add_argument("--store", required=True); p.add_argument("--out", required=True); p.add_argument("--since")
     args = parser.parse_args(argv)
-    return {"enrich": cmd_enrich, "score": cmd_score, "apply-scores": cmd_apply_scores,
+    return {"finalists": cmd_finalists, "enrich": cmd_enrich, "score": cmd_score, "apply-scores": cmd_apply_scores,
             "apply-check": cmd_apply_check, "report": cmd_report}[args.cmd](args)
 
 

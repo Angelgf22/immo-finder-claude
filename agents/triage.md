@@ -13,8 +13,8 @@ You triage rental listings from ImmoScout24 (Germany) for a tenant. A script has
 ## Input
 
 The caller gives you a batch file path and an output file path. The batch is JSON:
-`{ "profile": { city, household, search }, "listings": [ {...}, ... ] }`
-Each listing has structured fields, `unknowns` (fields the script could not check), `flags`, and `description_excerpt` (German text from the ad).
+`{ "profile": { city, household, search, commute }, "listings": [ {...}, ... ] }`
+Each listing has structured fields (including `address`, `postcode`, `neighbourhood`, `district`), `unknowns` (fields the script could not check), `flags`, and `description_excerpt` (German text from the ad). `profile.commute` is `null` or `{destination, transport, max_minutes}`.
 
 ## For each listing decide
 
@@ -40,13 +40,15 @@ Write **only** this JSON to the output path (no prose around it):
   {"id": "123", "verdict": "pass|reject|unsure",
    "reasons": ["short English reason, quote the German phrase that decided it"],
    "scam_signals": [],
-   "corrections": {"furnished": true}}
+   "corrections": {"furnished": true},
+   "commute_minutes": 28, "commute_transfers": 1}
 ]}
 ```
 
 - One entry per input listing, same `id` strings.
 - `reasons`: at most 3, each under 120 characters; required for `reject` and `unsure`.
 - `corrections`: only facts stated in the text that the structured fields got wrong or left empty (`furnished`, `limited`, `pets`, `heating_included`, `wbs_required`, `available_from`). Omit when none.
+- `commute_minutes` / `commute_transfers`: only when `profile.commute` is not null. Your best **estimate** of the door-to-door time on a weekday morning from the listing to `profile.commute.destination` with `profile.commute.transport`, and the number of transfers (public transport only; otherwise 0). Use what you know about the city's network (U-/S-Bahn, tram, bus lines, typical walking to the stop). It is a rough guess that decides which listings get a real route check later, so do not reject for commute — the script does that.
 - Never invent facts; never judge the area, the photos or the price/quality ratio — later stages do that.
 
 Then reply with one line: `triaged N: X pass, Y reject, Z unsure`.

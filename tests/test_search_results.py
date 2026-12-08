@@ -195,6 +195,19 @@ class ResultsCommands(unittest.TestCase):
         res = self.run_cmd("apply-triage", "--store", self.store, "--batch", batch, "--triage", t1, "--triage", t2)
         self.assertEqual(res["counts"], {"pass": 1, "reject": 1, "unsure": 15})
 
+    def test_triage_commute_estimate_is_stored(self):
+        verdicts, problems = search_run.validate_triage(["1", "2"], {"results": [
+            {"id": "1", "verdict": "pass", "reasons": [], "commute_minutes": 27, "commute_transfers": 1},
+            {"id": "2", "verdict": "pass", "reasons": [], "commute_minutes": "far", "commute_transfers": 99}]})
+        self.assertEqual(verdicts["1"]["commute_estimate"],
+                         {"minutes": 27, "source": "AI estimate", "estimate": True, "transfers": 1})
+        self.assertIsNone(verdicts["2"]["commute_estimate"])
+        self.assertIsNotNone(search_run.triage_profile(PROFILE)["commute"])
+
+    def test_estimated_minutes(self):
+        self.assertEqual(search_run.estimated_minutes(0), 0)
+        self.assertEqual(search_run.estimated_minutes(45), 10)
+
 
 if __name__ == "__main__":
     unittest.main()

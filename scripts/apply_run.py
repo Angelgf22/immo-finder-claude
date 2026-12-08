@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic steps of /immo-finder:apply. Nothing here sends anything; the skill does, after confirmation.
 
+    python apply_run.py check-batch --store S --profile P --messages DIR --out final_batch.json
+    python apply_run.py apply-check --store S --check check_1.json [--check check_2.json …]
     python apply_run.py queue --store S --profile P --messages DIR --out plan.json
     python apply_run.py recheck --store S --profile P --id ID --raw expose.json
     python apply_run.py mark  --store S --id ID --result applied|failed|inactive|skipped [--reason TEXT]
@@ -21,9 +23,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compose_message import check, compose  # noqa: E402
 from listing import normalize  # noqa: E402
 from review_run import _plus_window_open  # noqa: E402
+from score_run import REVIEW_FIELDS, _clean_review, _compact  # noqa: E402
 from store import Store  # noqa: E402
 
 DEFAULT_PER_RUN, HARD_PER_RUN = 5, 10
+CHECK_CHUNK = 8  # listings per final-check (Opus) call
 DEFAULT_PER_DAY, HARD_PER_DAY = 15, 30
 SALUTATION = {"mr": "Herr", "ms": "Frau"}
 EMPLOYMENT = {  # German wording; the skill picks the closest option the form offers
@@ -91,25 +95,80 @@ def form_values(profile: dict, form_fields: dict) -> tuple[dict, list[str]]:
     return values, missing
 
 
-def cmd_queue(args) -> int:
-    store, profile = Store(args.store), _load(args.profile)
-    messages = Path(args.messages)
-    now = datetime.now(timezone.utc)
-    try:
-        template_de = (messages / "template.de.md").read_text(encoding="utf-8")
-        template_en = (messages / "template.en.md").read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return _out({"error": "message templates missing: run /immo-finder:message"})
+def _templates(messages: Path) -> tuple[str, str]:
+    return ((messages / "template.de.md").read_text(encoding="utf-8"),
+            (messages / "template.en.md").read_text(encoding="utf-8"))
+
+
+def selection(store: Store, profile: dict, now: datetime) -> tuple[list, list, int, int]:
+    """(selected, all liked, per-run cap, room left today): the liked listings this run will send."""
     per_run, per_day = caps(profile)
     room_today = max(0, per_day - applied_today(store, now))
-    limit = min(per_run, room_today)
     liked = sorted(store.by_status("liked"), key=lambda e: -((e.get("score") or {}).get("final") or 0))
+    return liked[:min(per_run, room_today)], liked, per_run, room_today
+
+
+def cmd_check_batch(args) -> int:
+    """Final check (Opus) only for the liked listings about to be sent, in parts for parallel agents."""
+    store, profile = Store(args.store), _load(args.profile)
+    try:
+        template_de, _ = _templates(Path(args.messages))
+    except FileNotFoundError:
+        return _out({"error": "message templates missing: run /immo-finder:message"})
+    selected, _, _, _ = selection(store, profile, datetime.now(timezone.utc))
+    todo = [e for e in selected if (e.get("check") or {}).get("ok") is None and e.get("review")]
+    out_path, parts = Path(args.out), []
+    for n, start in enumerate(range(0, len(todo), CHECK_CHUNK), 1):
+        part = out_path.with_name(f"{out_path.stem}.part{n}{out_path.suffix}")
+        part.write_text(json.dumps({"template_de": template_de,
+                                    "listings": [dict(_compact(e), review=e["review"]) for e in todo[start:start + CHECK_CHUNK]]},
+                                   ensure_ascii=False, indent=1), encoding="utf-8")
+        parts.append(str(part))
+    return _out({"to_check": len(todo), "parts": parts, "already_checked": len(selected) - len(todo)})
+
+
+def cmd_apply_check(args) -> int:
+    """Apply final-check results: whitelisted text fixes, issues recorded. Statuses do not change."""
+    store = Store(args.store)
+    counts, problems = {"ok": 0, "fixed": 0, "flagged": 0}, []
+    for path in args.check:
+        output = _load(path)
+        items = output.get("results") if isinstance(output, dict) else output
+        if not isinstance(items, list):
+            problems.append(f"{path}: output is not a list")
+            continue
+        for item in items:
+            entry = store.get(str(item.get("id"))) if isinstance(item, dict) else None
+            if entry is None:
+                problems.append(f"unexpected item {str(item)[:60]}")
+                continue
+            fixes = {k: v for k, v in (item.get("fixes") or {}).items() if k in REVIEW_FIELDS}
+            entry.setdefault("review", {}).update(_clean_review(fixes))
+            ok = bool(item.get("ok"))
+            entry["check"] = {"ok": ok, "issues": [str(i)[:200] for i in item.get("issues") or []][:5],
+                              "fixed": sorted(fixes)}
+            counts["flagged" if not ok else "fixed" if fixes else "ok"] += 1
+    store.save()
+    return _out({"counts": counts, "problems": problems})
+
+
+def cmd_queue(args) -> int:
+    store, profile = Store(args.store), _load(args.profile)
+    now = datetime.now(timezone.utc)
+    try:
+        template_de, template_en = _templates(Path(args.messages))
+    except FileNotFoundError:
+        return _out({"error": "message templates missing: run /immo-finder:message"})
+    selected, liked, per_run, room_today = selection(store, profile, now)
+    limit = len(selected)
     plan, blocked = [], []
-    for entry in liked[:limit]:
+    for entry in selected:
         review = entry.get("review") or {}
         message_de = compose(template_de, review.get("greeting_de"), review.get("listing_hook_de"), "de")
         message_en = compose(template_en, review.get("greeting_en"), review.get("listing_hook_en"), "en")
         problems = check(message_de)
+        if (entry.get("check") or {}).get("ok") is False:
+            problems.append("final check: " + "; ".join(entry["check"].get("issues") or ["flagged"]))
         values, missing = form_values(profile, entry.get("form_fields") or {})
         item = {"id": entry["id"], "url": entry.get("url"), "title": entry.get("title"),
                 "place": " / ".join(x for x in (entry.get("neighbourhood"), entry.get("district")) if x),
@@ -177,11 +236,13 @@ def cmd_mark(args) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("check-batch"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--messages", required=True); p.add_argument("--out", required=True)
+    p = sub.add_parser("apply-check"); p.add_argument("--store", required=True); p.add_argument("--check", required=True, action="append")
     p = sub.add_parser("queue"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--messages", required=True); p.add_argument("--out", required=True)
     p = sub.add_parser("recheck"); p.add_argument("--store", required=True); p.add_argument("--profile", required=True); p.add_argument("--id", required=True); p.add_argument("--raw", required=True)
     p = sub.add_parser("mark"); p.add_argument("--store", required=True); p.add_argument("--id", required=True); p.add_argument("--result", required=True, choices=["applied", "failed", "inactive", "skipped"]); p.add_argument("--reason")
     args = parser.parse_args(argv)
-    return {"queue": cmd_queue, "recheck": cmd_recheck, "mark": cmd_mark}[args.cmd](args)
+    return {"check-batch": cmd_check_batch, "apply-check": cmd_apply_check, "queue": cmd_queue, "recheck": cmd_recheck, "mark": cmd_mark}[args.cmd](args)
 
 
 if __name__ == "__main__":

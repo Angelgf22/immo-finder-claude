@@ -35,27 +35,27 @@ Use the browser stored in `profile.browser` (`chrome-extension` → Claude in Ch
 
 ## Steps
 
-1. **Start.** Run `search_run.py stats --store …` and tell the user in one line what is already known ("Seen so far: 120 · applied: 4 · waiting for Plus: 3"). Mention that a run takes a few minutes and that you will post progress.
+1. **Start.** Run `search_run.py stats --store …` and tell the user in one line what is already known ("Seen so far: 120 · applied: 4 · waiting for Plus: 3"). Say that a run usually takes 5–10 minutes, that you will post progress, and that nothing is sent to anyone.
 2. **Search URL.** Run `search_url.py build`. Save the output as `search.json`. Show the `filters` and the area (`label`) in one line. If `urls` is empty, ask the user to open their search on ImmoScout24 sorted by newest and use that tab's URL instead.
 3. **Read all result pages.** For each URL in `urls` (one per district, or one radius search): navigate the tab to it, then repeat:
    - run `extract_results.js`, save to `page_<n>.json`, run `results --store … --profile … --results page_<n>.json`;
    - `blocked` → stop (see Rules). `no_results_list` on the first page → navigate to `fallback.url` instead (if any) and continue there;
    - stop this URL when `next_page` is empty, after `max_pages` pages, or when **two pages in a row** report `nothing_new` (everything older was read in earlier runs);
-   - otherwise `pause --min 2 --max 5`, then navigate to `https://www.immobilienscout24.de` + `next_page`.
+   - otherwise `pause`, then navigate to `https://www.immobilienscout24.de` + `next_page`.
    Post one progress line per few pages ("page 6/14 · 38 new candidates").
-4. **Pick.** Run `pick --store … --profile …`, adding `--center <lat>,<lon> --radius <radius_km>` when `search.json` has a `center`. If `to_open` is empty, say there is nothing new worth opening and show the stats (step 10).
+4. **Pick.** Run `pick --store … --profile …`, adding `--center <lat>,<lon> --radius <radius_km>` when `search.json` has a `center`. If `to_open` is empty, say there is nothing new worth opening and show the stats (step 10). Otherwise tell the user how many listings you will open and the `estimated_minutes`.
 5. **Open listings.** For each id in `to_open`, in order:
-   - run `pause` (15–45 s, random);
+   - run `pause` (1–2 s);
    - navigate the same tab to `https://www.immobilienscout24.de/expose/<id>`;
    - run `extract_expose.js`; if the result has `blocked: true` or `unknownPage: true`, stop and tell the user;
    - collect the result.
    Give a one-line progress update every few listings ("12/45 read"). Save all results as a JSON list to `raw.json`.
 6. **Filter and triage.** Run `ingest --store … --profile … --raw … --batch-out batch.json`. It rejects clear mismatches, sets Plus-only listings aside (they come back when their window ends) and writes `triage_parts`. Launch one `immo-finder:triage` agent per part **in parallel** (same message), each with its part file and its own output `triage_<n>.json`. Then run `apply-triage --store … --batch batch.json --triage triage_1.json --triage triage_2.json …`. Mention any `problems` in one line.
-7. **Area data** (the browser is no longer needed). Run `score_run.py enrich --store … --profile … --cache …`. It geocodes each candidate (OpenStreetMap), looks up stations, supermarkets, parks and bars nearby, and the commute (VBB in Berlin/Brandenburg, otherwise an estimate). Slow public APIs: tell the user it may take a minute. Mention `problems` in one line.
-8. **Score.** Run `score_run.py score --store … --profile … --template-de … --batch-out scorer_batch.json`. If `to_scorer` > 0, launch `immo-finder:scorer` with that batch and `scores.json` as output, then run `apply-scores --store … --batch scorer_batch.json --scores scores.json --final-out final_batch.json`.
-9. **Final check.** If the shortlist is not empty, launch `immo-finder:final-check` with `final_batch.json` and `check.json` as output (the top 8 at most — never more), then run `apply-check --store … --batch final_batch.json --check check.json`. All other scored listings with texts are already reviewable.
+7. **Finalists** (no API calls). Run `score_run.py finalists --store … --profile … --out finalists.json`. It ranks everything that passed triage using the triage model's commute estimate, drops listings whose estimate is clearly over the limit, and keeps the best 30.
+8. **Area data and real routes for the finalists only** (the browser is no longer needed). Run `score_run.py enrich --store … --profile … --cache … --only finalists.json`. It looks up stations, supermarkets, parks and bars nearby (OpenStreetMap) and the real public-transport route with transfers (Transitous, at most 5 s per request; after two failures it keeps the estimates). Mention `problems` in one line.
+9. **Score.** Run `score_run.py score --store … --profile … --template-de … --batch-out scorer_batch.json --only finalists.json`. If `to_scorer` > 0, launch `immo-finder:scorer` with that batch and `scores.json` as output, then run `apply-scores --store … --batch scorer_batch.json --scores scores.json --final-out final_batch.json`. The scored listings are now ready for review. (The Opus final check runs later, in `/immo-finder:apply`, only for the flats the user likes.)
 10. **Report.** Run `score_run.py report --store … --out "${CLAUDE_PLUGIN_DATA}/reports/<run>.md" --since <run start>` and show the top 10 rows of the Markdown table in chat (the full report is in the file). Then add:
     - the run's numbers from `stats` ("Seen so far: 165 (+45 today) · ready for review: 30 · applied: 4 · waiting for Plus: 6");
     - how many promising listings were left unopened for the next run (`left_for_next_run` from `pick`);
-    - that area facts and commute are estimates (© OpenStreetMap contributors).
+    - that area facts are approximate (© OpenStreetMap contributors) and commutes marked "est." are estimates; routes are from Transitous.
 11. **Next step:** `/immo-finder:review` to like or dislike the shortlisted flats. Suggest running search again later — new listings appear all day and speed matters.

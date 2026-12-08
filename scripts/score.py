@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 NEUTRAL = 0.5
+ROUTE_TOLERANCE, ESTIMATE_TOLERANCE = 1.15, 1.25
 SAFETY_VALUE = {"lower": 1.0, "average": 0.6, "higher": 0.2}
 DATASETS = Path(__file__).resolve().parent.parent / "datasets" / "safety"
 
@@ -137,8 +138,10 @@ def score(listing: dict, profile: dict) -> dict:
         + weights["features"] * parts["features"][0]
         + weights["style"] * parts["style"][0]
     )
-    over_limit = bool(has_commute and commute.get("minutes") is not None and not commute.get("estimate")
-                      and commute["minutes"] > (location.get("commute") or {}).get("max_minutes", 999) * 1.15)
+    # A real route may exceed the limit by 15 %; a rough estimate by 25 % before the listing is dropped.
+    tolerance = ESTIMATE_TOLERANCE if commute.get("estimate") else ROUTE_TOLERANCE
+    over_limit = bool(has_commute and commute.get("minutes") is not None
+                      and commute["minutes"] > (location.get("commute") or {}).get("max_minutes", 999) * tolerance)
     return {
         "base_score": round(total),
         "weights": weights,
